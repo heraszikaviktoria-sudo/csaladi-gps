@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -33,7 +33,7 @@ jobs:
         with: { node-version: 22 }
       - name: Felület-teszt
         run: |
-          npm i --no-save --no-package-lock playwright@1.57.0 --prefix /tmp/pw
+          npm i --no-save --no-package-lock playwright@1.66.0 --prefix /tmp/pw
           NODE_PATH=/tmp/pw/node_modules npx --prefix /tmp/pw playwright install --with-deps chromium
           NODE_PATH=/tmp/pw/node_modules node tests/ui-test.js
       - uses: supabase/setup-cli@v1

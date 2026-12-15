@@ -69,7 +69,7 @@ export async function saveMyLocation(fix: Fix) {
   const { data } = await supabase.auth.getSession();
   const userId = data.session?.user.id;
   if (!userId) return;
-  await supabase.from('locations').upsert({
+  const { error } = await supabase.from('locations').upsert({
     user_id: userId,
     latitude: fix.latitude,
     longitude: fix.longitude,
@@ -80,6 +80,7 @@ export async function saveMyLocation(fix: Fix) {
     sharing: true,
     updated_at: new Date(fix.timestamp).toISOString(),
   });
+  if (error) throw error;
 }
 
 export async function markSharingStopped() {

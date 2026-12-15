@@ -2,7 +2,8 @@ import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { checkIncomingMessages } from './messages';
-import { Fix, markSharingStopped, saveMyLocation } from './supabase';
+import { queueAndSend } from './outbox';
+import { Fix, markSharingStopped } from './supabase';
 
 async function batteryPercent(): Promise<number | null> {
   try {
@@ -35,7 +36,7 @@ TaskManager.defineTask<TaskData>(LOCATION_TASK, async ({ data, error }) => {
   try {
     // Every point is saved, so the route history has no gaps.
     const battery = await batteryPercent();
-    for (const l of data.locations) await saveMyLocation(toFix(l, battery));
+    await queueAndSend(data.locations.map((l) => toFix(l, battery)));
     // Messages from the family ("Szeretlek", "Hívj fel"...) appear as phone notifications.
     await checkIncomingMessages();
   } catch {
@@ -54,7 +55,7 @@ export async function startSharing(): Promise<StartResult> {
   // Send one position right away so the family sees it immediately.
   try {
     const now = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
-    await saveMyLocation(toFix(now, await batteryPercent()));
+    await queueAndSend([toFix(now, await batteryPercent())]);
   } catch {
     // ignore, background updates will follow
   }

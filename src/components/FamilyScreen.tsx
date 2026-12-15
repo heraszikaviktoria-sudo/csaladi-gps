@@ -20,6 +20,7 @@ import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
 import { checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
 import { pickAndUploadAvatar } from '../lib/profile';
 import FamilyMap from './FamilyMap';
+import { flush as flushOutbox } from '../lib/outbox';
 import { Member, MemberLocation, supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors, memberColors, onThemeChange, saveTheme, ThemeName, themeName, THEMES, timeAgo } from '../lib/theme';
@@ -84,6 +85,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
   useEffect(() => {
     load();
+    flushOutbox().catch(() => {});
     isSharing().then(setSharing);
     setupNotifications().catch(() => {});
     const channel = supabase

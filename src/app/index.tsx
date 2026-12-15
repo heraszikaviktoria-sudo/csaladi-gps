@@ -4,18 +4,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import FamilyScreen from '../components/FamilyScreen';
 import Onboarding from '../components/Onboarding';
 import { ensureSignedIn, isConfigured, Member, supabase } from '../lib/supabase';
-import { colors } from '../lib/theme';
+import { colors, loadTheme, onThemeChange, themeName } from '../lib/theme';
 
 export default function Home() {
   const [userId, setUserId] = useState<string | null>(null);
   const [me, setMe] = useState<Member | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState(themeName);
+
+  useEffect(() => onThemeChange(() => setTheme(themeName)), []);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      await loadTheme().catch(() => {});
       const id = await ensureSignedIn();
       setUserId(id);
       const { data, error: e } = await supabase
@@ -61,16 +65,21 @@ export default function Home() {
       </Center>
     );
   }
-  if (!me) return <Onboarding onDone={load} />;
-  return <FamilyScreen me={me} onLeft={load} />;
+  if (!me) return <Onboarding key={theme} onDone={load} />;
+  return <FamilyScreen key={theme} me={me} onLeft={load} />;
 }
 
 function Center({ children }: { children: React.ReactNode }) {
   return <SafeAreaView style={styles.center}>{children}</SafeAreaView>;
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.bg },
   title: { fontSize: 22, fontWeight: '700', marginBottom: 12, color: colors.text },
   text: { fontSize: 16, textAlign: 'center', color: colors.text },
+});
+
+let styles = makeStyles();
+onThemeChange(() => {
+  styles = makeStyles();
 });

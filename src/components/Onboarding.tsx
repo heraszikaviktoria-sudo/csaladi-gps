@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RELATIONS, roleForRelation, supabase } from '../lib/supabase';
-import { colors } from '../lib/theme';
+import { colors, onThemeChange } from '../lib/theme';
 
 type Mode = 'choose' | 'create' | 'join';
 
@@ -133,7 +133,7 @@ function Button(props: { label: string; onPress: () => void; variant?: 'secondar
       style={({ pressed }) => [styles.button, secondary && styles.buttonSecondary, pressed && { opacity: 0.8 }]}
     >
       {props.busy ? (
-        <ActivityIndicator color="#fff" />
+        <ActivityIndicator color={colors.onPrimary} />
       ) : (
         <Text style={[styles.buttonText, secondary && { color: colors.primary }]}>{props.label}</Text>
       )}
@@ -144,12 +144,12 @@ function Button(props: { label: string; onPress: () => void; variant?: 'secondar
 function Chip(props: { label: string; active: boolean; onPress: () => void }) {
   return (
     <Pressable onPress={props.onPress} style={[styles.chip, props.active && styles.chipActive]}>
-      <Text style={[styles.chipText, props.active && { color: '#fff' }]}>{props.label}</Text>
+      <Text style={[styles.chipText, props.active && { color: colors.onPrimary }]}>{props.label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   container: { padding: 24, paddingTop: 48 },
   logo: { fontSize: 56, textAlign: 'center' },
@@ -172,7 +172,12 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 16, fontWeight: '600', color: colors.primary },
   button: { backgroundColor: colors.primary, padding: 16, borderRadius: 14, alignItems: 'center', marginTop: 20 },
   buttonSecondary: { backgroundColor: colors.primaryLight },
-  buttonText: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  buttonText: { color: colors.onPrimary, fontSize: 17, fontWeight: '700' },
   back: { alignItems: 'center', marginTop: 20 },
   backText: { color: colors.muted, fontSize: 15 },
+});
+
+let styles = makeStyles();
+onThemeChange(() => {
+  styles = makeStyles();
 });

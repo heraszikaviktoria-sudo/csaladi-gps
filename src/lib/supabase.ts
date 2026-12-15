@@ -27,6 +27,7 @@ export type Member = {
   avatar_url?: string | null;
   status_text?: string | null;
   status_at?: string | null;
+  status_to?: string[] | null;
   phone?: string | null;
 };
 

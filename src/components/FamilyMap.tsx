@@ -1,0 +1,100 @@
+// Real map (OpenStreetMap data via OpenFreeMap, Esri satellite) inside a WebView.
+// Needs no API key, so it works on Android without Google Maps.
+import React, { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { WebView as RNWebView } from 'react-native-webview';
+
+// The library's class typings don't match React 19's JSX types; the runtime API is unchanged.
+type WebViewHandle = { injectJavaScript: (js: string) => void };
+const WebView = RNWebView as unknown as React.ComponentType<Record<string, unknown> & { ref?: React.Ref<WebViewHandle> }>;
+
+export type MapPerson = {
+  id: string;
+  name: string;
+  color: string;
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  avatar: string | null;
+  me: boolean;
+};
+
+type Props = { people: MapPerson[]; accent: string; height: number };
+
+const MAPLIBRE = 'https://unpkg.com/maplibre-gl@5.24.2/dist';
+
+function html(accent: string) {
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
+<script src="${MAPLIBRE}/maplibre-gl.js"></script>
+<style>
+html,body,#map{margin:0;height:100%;background:#0B0B0C}
+.pin{width:40px;height:40px;border-radius:20px;border:3px solid #fff;display:flex;align-items:center;justify-content:center;
+ color:#fff;font:800 16px system-ui;box-shadow:0 4px 12px rgba(0,0,0,.5);background-size:cover;background-position:center}
+.pin.me{border-color:${accent}}
+.lbl{position:absolute;top:42px;left:50%;transform:translateX(-50%);white-space:nowrap;background:rgba(14,12,11,.8);
+ color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:10px}
+#ctl{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:8px}
+#ctl button{width:44px;height:44px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(20,16,14,.7);
+ color:#fff;font:800 13px system-ui;backdrop-filter:blur(10px)}
+#ctl button.on{background:${accent}}
+</style></head><body><div id="map"></div>
+<div id="ctl"><button id="sat">Műh.</button><button id="d3">3D</button><button id="fit">◎</button></div>
+<script>
+var DARK='https://tiles.openfreemap.org/styles/dark';
+var SAT={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri'}},layers:[{id:'s',type:'raster',source:'s'}]};
+var map=new maplibre.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});
+var markers={},people=[],sat=false,d3=false,fitted=false;
+function add3d(){if(sat||!map.getSource('openmaptiles')||map.getLayer('b3d'))return;
+ map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,
+ paint:{'fill-extrusion-color':'#3A2A22','fill-extrusion-height':['coalesce',['get','render_height'],8],
+ 'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':.85}});}
+map.on('style.load',function(){if(d3)add3d();});
+document.getElementById('sat').onclick=function(){sat=!sat;this.classList.toggle('on',sat);map.setStyle(sat?SAT:DARK);};
+document.getElementById('d3').onclick=function(){d3=!d3;this.classList.toggle('on',d3);
+ if(d3){add3d();map.easeTo({pitch:60,zoom:Math.max(map.getZoom(),16)});}else{if(map.getLayer('b3d'))map.removeLayer('b3d');map.easeTo({pitch:0});}};
+document.getElementById('fit').onclick=function(){fit(true);};
+function fit(force){if(!people.length)return;if(fitted&&!force)return;fitted=true;
+ if(people.length===1){map.easeTo({center:[people[0].lng,people[0].lat],zoom:16});return;}
+ var b=new maplibre.LngLatBounds();people.forEach(function(p){b.extend([p.lng,p.lat]);});
+ map.fitBounds(b,{padding:70,maxZoom:16});}
+window.setPeople=function(list){people=list;var seen={};
+ list.forEach(function(p){seen[p.id]=1;var m=markers[p.id];
+  if(!m){var el=document.createElement('div');el.style.position='relative';
+   el.innerHTML='<div class="pin"></div><div class="lbl"></div>';m=markers[p.id]=new maplibre.Marker({element:el}).setLngLat([p.lng,p.lat]).addTo(map);}
+  var el=m.getElement(),pin=el.firstChild;pin.className='pin'+(p.me?' me':'');
+  pin.style.backgroundColor=p.color;pin.style.backgroundImage=p.avatar?'url('+p.avatar+')':'';
+  pin.textContent=p.avatar?'':p.name.slice(0,1).toUpperCase();el.lastChild.textContent=p.me?'Én':p.name;
+  m.setLngLat([p.lng,p.lat]);});
+ Object.keys(markers).forEach(function(k){if(!seen[k]){markers[k].remove();delete markers[k];}});
+ fit(false);};
+</script></body></html>`;
+}
+
+export default function FamilyMap({ people, accent, height }: Props) {
+  const ref = useRef<WebViewHandle>(null);
+  const source = useMemo(() => ({ html: html(accent), baseUrl: 'https://localhost/' }), [accent]);
+  const payload = JSON.stringify(people);
+
+  useEffect(() => {
+    ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`);
+  }, [payload]);
+
+  return (
+    <View style={[styles.wrap, { height }]}>
+      <WebView
+        ref={ref}
+        source={source}
+        originWhitelist={['*']}
+        javaScriptEnabled
+        onLoadEnd={() => ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`)}
+        style={styles.web}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { width: '100%', overflow: 'hidden', backgroundColor: '#0B0B0C' },
+  web: { flex: 1, backgroundColor: '#0B0B0C' },
+});

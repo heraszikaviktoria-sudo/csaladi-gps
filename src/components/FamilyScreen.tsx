@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -15,19 +14,18 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { askIgnoreBatteryOptimization, openXiaomiAutostart } from '../lib/battery';
 import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
 import { checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
 import { pickAndUploadAvatar } from '../lib/profile';
+import FamilyMap from './FamilyMap';
 import { Member, MemberLocation, supabase } from '../lib/supabase';
-import { colors, memberColors, timeAgo } from '../lib/theme';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { colors, memberColors, onThemeChange, saveTheme, ThemeName, themeName, THEMES, timeAgo } from '../lib/theme';
 
 type Props = { me: Member; onLeft: () => void };
 
-// Android needs a Google Maps key for the map; without it the screen shows no map.
-const showMap = Platform.OS === 'ios' || Constants.expoConfig?.extra?.hasAndroidMapsKey === true;
 const QUICK_STATUSES = ['Úton vagyok haza', 'Minden rendben', 'Késni fogok', 'Hívj fel'];
 
 export default function FamilyScreen({ me, onLeft }: Props) {
@@ -38,19 +36,33 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const [sharing, setSharing] = useState(false);
   const [lastMessage, setLastMessage] = useState<{ from: string; body: string } | null>(null);
   const [phone, setPhone] = useState(me.phone ?? '');
+  const [shareWith, setShareWith] = useState<string[]>([]);
+  const [shareLoaded, setShareLoaded] = useState(false);
+  const [ownText, setOwnText] = useState('');
   const [, tick] = useState(0);
-  const mapRef = useRef<MapView>(null);
-  const fitted = useRef(false);
 
   const myself = members.find((m) => m.user_id === me.user_id) ?? me;
 
   const load = useCallback(async () => {
-    const [m, l, f] = await Promise.all([
+    const [m, l, f, st] = await Promise.all([
       supabase.from('members').select('*').order('created_at'),
       supabase.from('locations').select('*'),
       supabase.from('families').select('name, code').single(),
+      supabase.from('member_status').select('*'),
     ]);
-    if (m.data) setMembers(m.data as Member[]);
+    if (m.data) {
+      // a status is only returned to the people its author chose
+      const byUser: Record<string, { text: string; updated_at: string; visible_to: string[] }> = {};
+      (st.data ?? []).forEach((x: { user_id: string; text: string; updated_at: string; visible_to: string[] }) => (byUser[x.user_id] = x));
+      setMembers(
+        (m.data as Member[]).map((x) => ({
+          ...x,
+          status_text: byUser[x.user_id]?.text ?? null,
+          status_at: byUser[x.user_id]?.updated_at ?? null,
+          status_to: byUser[x.user_id]?.visible_to ?? null,
+        })),
+      );
+    }
     if (l.data) {
       const map: Record<string, MemberLocation> = {};
       (l.data as MemberLocation[]).forEach((x) => (map[x.user_id] = x));
@@ -81,6 +93,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
         if (row?.user_id) setLocations((prev) => ({ ...prev, [row.user_id]: row }));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, () => load())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, () => {
         checkIncomingMessages().then((msgs) => supabase.from('members').select('*').then((r) => showMessages(msgs, (r.data as Member[]) ?? [])));
       })
@@ -102,13 +115,23 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   }, [members]);
 
   const visible = members.filter((m) => locations[m.user_id]?.sharing);
+  const others = members.filter((m) => m.user_id !== me.user_id);
 
   useEffect(() => {
-    if (!showMap || fitted.current || visible.length === 0) return;
-    fitted.current = true;
-    const coords = visible.map((m) => ({ latitude: locations[m.user_id].latitude, longitude: locations[m.user_id].longitude }));
-    setTimeout(() => mapRef.current?.fitToCoordinates(coords, { edgePadding: { top: 80, right: 80, bottom: 80, left: 80 }, animated: true }), 300);
-  }, [visible, locations]);
+    if (shareLoaded || others.length === 0) return;
+    setShareLoaded(true);
+    AsyncStorage.getItem('shareWith').then((raw) => {
+      let saved: string[] = [];
+      try {
+        saved = JSON.parse(raw ?? '[]');
+      } catch {}
+      const ids = others.map((o) => o.user_id);
+      const kept = saved.filter((id) => ids.includes(id));
+      const parents = others.filter((o) => o.role === 'parent').map((o) => o.user_id);
+      setShareWith(kept.length ? kept : parents.length ? parents : ids);
+    });
+  }, [others, shareLoaded]);
+
 
   async function toggleSharing(value: boolean) {
     if (!value) {
@@ -141,9 +164,22 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   }
 
   async function setStatus(text: string | null) {
-    const { error } = await supabase.rpc('set_my_profile', text ? { new_status: text } : { clear_status: true });
+    if (text && shareWith.length === 0) {
+      Alert.alert('Kinek küldjem?', 'Jelöld be, ki láthatja az üzeneted.');
+      return;
+    }
+    const { error } = await supabase.rpc(
+      'set_my_profile',
+      text ? { new_status: text, share_with: shareWith } : { clear_status: true },
+    );
     if (error) Alert.alert('Hiba', 'Nem sikerült elküldeni.');
     load();
+  }
+
+  function toggleShare(id: string) {
+    const next = shareWith.includes(id) ? shareWith.filter((x) => x !== id) : [...shareWith, id];
+    setShareWith(next);
+    AsyncStorage.setItem('shareWith', JSON.stringify(next)).catch(() => {});
   }
 
   async function sendSos() {
@@ -195,17 +231,24 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
   return (
     <View style={styles.flex}>
-      {showMap ? (
-        <MapView ref={mapRef} style={styles.mapSmall} showsUserLocation={sharing}
-          initialRegion={{ latitude: 47.4979, longitude: 19.0402, latitudeDelta: 3, longitudeDelta: 3 }}>
-          {visible.map((m) => (
-            <Marker key={m.user_id} coordinate={{ latitude: locations[m.user_id].latitude, longitude: locations[m.user_id].longitude }}
-              title={m.name} description={`Frissítve: ${timeAgo(locations[m.user_id].updated_at)}`} pinColor={colorOf[m.user_id]} />
-          ))}
-        </MapView>
-      ) : null}
+      <SafeAreaView edges={['top']} style={{ backgroundColor: colors.bg }}>
+        <FamilyMap
+          height={300}
+          accent={colors.primary}
+          people={visible.map((m) => ({
+            id: m.user_id,
+            name: m.name,
+            color: colorOf[m.user_id] ?? colors.primary,
+            lat: locations[m.user_id].latitude,
+            lng: locations[m.user_id].longitude,
+            accuracy: locations[m.user_id].accuracy ?? null,
+            avatar: m.avatar_url ?? null,
+            me: m.user_id === me.user_id,
+          }))}
+        />
+      </SafeAreaView>
 
-      <SafeAreaView edges={showMap ? ['bottom'] : ['top', 'bottom']} style={styles.flex}>
+      <SafeAreaView edges={['bottom']} style={styles.flex}>
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.headerRow}>
             <Pressable onPress={changePhoto} accessibilityLabel="Profilkép módosítása">
@@ -235,11 +278,29 @@ export default function FamilyScreen({ me, onLeft }: Props) {
             <Switch value={sharing} onValueChange={toggleSharing} trackColor={{ true: colors.primary }} />
           </View>
 
-          <Text style={styles.section}>Gyors üzenet a családnak</Text>
+          <Text style={styles.section}>Gyors üzenet</Text>
+          <Text style={styles.muted}>Ki láthatja?</Text>
+          <View style={styles.chips}>
+            {others.map((o) => {
+              const on = shareWith.includes(o.user_id);
+              return (
+                <Pressable key={o.user_id} onPress={() => toggleShare(o.user_id)} style={[styles.chip, on && styles.chipOn]}
+                  accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                  <Text style={[styles.chipText, on && { color: colors.onPrimary }]}>{on ? '✓ ' : ''}{o.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {myself.status_text ? (
+            <Text style={styles.muted}>
+              Most: „{myself.status_text}” · látja:{' '}
+              {(myself.status_to ?? []).map((id) => members.find((x) => x.user_id === id)?.name).filter(Boolean).join(', ') || 'senki'}
+            </Text>
+          ) : null}
           <View style={styles.chips}>
             {QUICK_STATUSES.map((s) => (
               <Pressable key={s} onPress={() => setStatus(s)} style={[styles.chip, myself.status_text === s && styles.chipOn]}>
-                <Text style={[styles.chipText, myself.status_text === s && { color: '#fff' }]}>{s}</Text>
+                <Text style={[styles.chipText, myself.status_text === s && { color: colors.onPrimary }]}>{s}</Text>
               </Pressable>
             ))}
             {myself.status_text ? (
@@ -247,6 +308,13 @@ export default function FamilyScreen({ me, onLeft }: Props) {
                 <Text style={styles.chipText}>Törlés</Text>
               </Pressable>
             ) : null}
+          </View>
+          <View style={styles.phoneRow}>
+            <TextInput value={ownText} onChangeText={setOwnText} maxLength={60} placeholder="Saját szöveg"
+              placeholderTextColor={colors.muted} style={styles.input} />
+            <Pressable onPress={() => { if (ownText.trim()) { setStatus(ownText.trim()); setOwnText(''); } }} style={styles.call}>
+              <Text style={styles.smallBtnText}>Küldés</Text>
+            </Pressable>
           </View>
 
           <Pressable onLongPress={sendSos} delayLongPress={1500} style={({ pressed }) => [styles.sos, pressed && { opacity: 0.85 }]}
@@ -299,11 +367,21 @@ export default function FamilyScreen({ me, onLeft }: Props) {
             <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} onEndEditing={savePhone} />
           </View>
 
+          <Text style={styles.section}>Téma</Text>
+          <View style={styles.chips}>
+            {(Object.keys(THEMES) as ThemeName[]).map((t) => (
+              <Pressable key={t} onPress={() => saveTheme(t)}
+                style={[styles.chip, { borderColor: THEMES[t].primary, borderWidth: 2 }, themeName === t && { backgroundColor: THEMES[t].primary }]}>
+                <Text style={[styles.chipText, themeName === t && { color: THEMES[t].onPrimary }]}>{THEMES[t].label}</Text>
+              </Pressable>
+            ))}
+          </View>
+
           <View style={styles.batteryButtons}>
             <Pressable onPress={inviteOthers} style={styles.smallBtn}>
               <Text style={styles.smallBtnText}>Meghívás · {code}</Text>
             </Pressable>
-            <Pressable onPress={leave} style={[styles.smallBtn, { backgroundColor: '#FBEAEA' }]}>
+            <Pressable onPress={leave} style={[styles.smallBtn, { backgroundColor: 'rgba(255,77,77,0.15)' }]}>
               <Text style={[styles.smallBtnText, { color: colors.danger }]}>Kilépés</Text>
             </Pressable>
           </View>
@@ -313,16 +391,15 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
-  mapSmall: { height: 260 },
   content: { padding: 20, gap: 12 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   photoHint: { fontSize: 11, color: colors.muted, textAlign: 'center', marginTop: 2 },
   family: { fontSize: 22, fontWeight: '800', color: colors.text },
   muted: { color: colors.muted, fontSize: 13, marginTop: 2 },
-  message: { backgroundColor: '#FFF4E0', borderRadius: 14, padding: 14 },
-  messageFrom: { fontSize: 13, color: '#8A5A00', fontWeight: '600' },
+  message: { backgroundColor: 'rgba(255,122,46,0.18)', borderWidth: 1, borderColor: colors.primary, borderRadius: 14, padding: 14 },
+  messageFrom: { fontSize: 13, color: colors.primary, fontWeight: '600' },
   messageBody: { fontSize: 20, fontWeight: '800', color: colors.text, marginTop: 2 },
   card: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderRadius: 16, padding: 16 },
   cardTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
@@ -333,7 +410,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 15, fontWeight: '600', color: colors.text },
   sos: { backgroundColor: colors.danger, borderRadius: 18, paddingVertical: 18, alignItems: 'center' },
   sosText: { color: '#fff', fontSize: 26, fontWeight: '900', letterSpacing: 2 },
-  sosHint: { color: '#FFE3E0', fontSize: 13, marginTop: 2 },
+  sosHint: { color: '#FFE9E2', fontSize: 13, marginTop: 2 },
   batteryButtons: { flexDirection: 'row', gap: 8 },
   smallBtn: { flex: 1, backgroundColor: colors.primaryLight, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   smallBtnText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
@@ -342,6 +419,11 @@ const styles = StyleSheet.create({
   dot: { alignItems: 'center', justifyContent: 'center' },
   dotText: { color: '#fff', fontWeight: '800' },
   call: { backgroundColor: colors.primaryLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
-  phoneRow: { flexDirection: 'row' },
+  phoneRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 16, color: colors.text },
+});
+
+let styles = makeStyles();
+onThemeChange(() => {
+  styles = makeStyles();
 });

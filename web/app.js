@@ -2,10 +2,12 @@
   const cfg = window.CSALADI_GPS_CONFIG || {};
   const DEMO = !!window.CSALADI_GPS_DEMO;
   const $ = (id) => document.getElementById(id);
-  const COLORS = ['#2E7D5B', '#4C8DFF', '#E67E22', '#8E44AD', '#C0392B', '#16A085'];
+  const COLORS = ['#E8590C', '#3A86FF', '#C77DFF', '#2EC4A0', '#FF4D6D', '#F5B700'];
   const RELATIONS = ['Anya', 'Apa', 'Gyerek', 'Testvér', 'Nagymama', 'Nagypapa', 'Nagynéni', 'Nagybácsi', 'Egyéb'];
   const QUICK_TO_CHILD = ['Szeretlek ❤', 'Lassíts!', 'Hívj fel', 'Gyere haza', 'Hol vagy?'];
   const MY_STATUSES = ['Úton vagyok haza', 'Minden rendben', 'Késni fogok', 'Hívj fel'];
+  const THEMES = { narancs: '#0B0B0C', bordo: '#0B0B0C', lila: '#0B0B0C', zold: '#0B0B0C' };
+  const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--o1').trim() || '#FF8A3D';
   const MODES = {
     stop: { label: 'Egy helyen', color: '#8A97A6' },
     walk: { label: 'Gyalog', color: '#34C77B' },
@@ -109,7 +111,7 @@
       me = data;
       if (me) showMain(); else showOnboard();
     } catch (e) {
-      document.body.innerHTML = '<p style="padding:40px;text-align:center;color:#fff">Nem sikerült kapcsolódni. Ellenőrizd az internetet, és nyisd meg újra.</p>';
+      document.body.innerHTML = '<p style="padding:40px;text-align:center;color:#F7F1EC">Nem sikerült kapcsolódni. Ellenőrizd az internetet, és nyisd meg újra.</p>';
     }
   }
 
@@ -152,7 +154,7 @@
 
   // ---------- map ----------
   const STYLES = {
-    dark: 'https://tiles.openfreemap.org/styles/fiord',
+    dark: 'https://tiles.openfreemap.org/styles/dark',
     light: 'https://tiles.openfreemap.org/styles/liberty',
     sat: {
       version: 8,
@@ -179,7 +181,7 @@
       map.addLayer({
         id: 'bld3d', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
         paint: {
-          'fill-extrusion-color': view === 'dark' ? '#4A5B70' : '#D8D3CB',
+          'fill-extrusion-color': view === 'dark' ? '#3A2A22' : '#D8D3CB',
           'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
           'fill-extrusion-opacity': 0.9,
@@ -189,8 +191,8 @@
     const empty = { type: 'FeatureCollection', features: [] };
     for (const id of ['places', 'accuracy', 'route']) if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: empty });
     if (!map.getLayer('places-fill')) {
-      map.addLayer({ id: 'places-fill', type: 'fill', source: 'places', paint: { 'fill-color': '#2EC4A0', 'fill-opacity': 0.15 } });
-      map.addLayer({ id: 'places-line', type: 'line', source: 'places', paint: { 'line-color': '#2EC4A0', 'line-width': 2, 'line-dasharray': [2, 2] } });
+      map.addLayer({ id: 'places-fill', type: 'fill', source: 'places', paint: { 'fill-color': accent(), 'fill-opacity': 0.14 } });
+      map.addLayer({ id: 'places-line', type: 'line', source: 'places', paint: { 'line-color': accent(), 'line-width': 2, 'line-dasharray': [2, 2] } });
       map.addLayer({ id: 'acc-fill', type: 'fill', source: 'accuracy', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.18 } });
       map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.9 } });
@@ -347,6 +349,18 @@
   }
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
   $('settingsBtn').onclick = () => { setTab('family'); setExpanded(true); };
+  function applyTheme(t) {
+    if (!THEMES[t]) t = 'narancs';
+    if (t === 'narancs') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('theme', t); } catch (e) {}
+    $('themes').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
+    if (map && map.getLayer && map.getLayer('places-fill')) {
+      map.setPaintProperty('places-fill', 'fill-color', accent());
+      map.setPaintProperty('places-line', 'line-color', accent());
+    }
+  }
+  $('themes').querySelectorAll('button').forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
+  applyTheme((() => { try { return localStorage.getItem('theme'); } catch (e) { return null; } })());
   $('fname').onclick = () => fitAll(true);
 
   // ---------- data ----------
@@ -359,17 +373,25 @@
     setExpanded(false);
     load();
     subscribe();
+    if (shareMeOn()) startShareMe();
   }
   async function load() {
-    const [m, l, f, p, pr] = await Promise.all([
+    const [m, l, f, p, pr, ms] = await Promise.all([
       sb.from('members').select('*').order('created_at'),
       sb.from('locations').select('*'),
       sb.from('families').select('name, code').single(),
       sb.from('places').select('*').order('created_at'),
       sb.from('place_presence').select('*').eq('inside', true),
+      sb.from('member_status').select('*'),
     ]);
     if (m.data) {
       members = m.data;
+      const st = {};
+      (ms.data || []).forEach((x) => (st[x.user_id] = x));
+      members.forEach((x) => {
+        const v = st[x.user_id];
+        x.status_text = v ? v.text : null; x.status_at = v ? v.updated_at : null; x.status_to = v ? v.visible_to : null;
+      });
       const mine = memberById(me.user_id);
       if (!mine) { me = null; return showOnboard(); }
       me = mine;
@@ -392,6 +414,7 @@
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, load)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'place_events' }, (p) => {
         const ev = p.new, who = memberById(ev.user_id), pl = places.find((x) => x.id === ev.place_id);
         if (who && pl) toast(ev.kind === 'arrive' ? who.name + ' megérkezett: ' + pl.name : who.name + ' elindult innen: ' + pl.name);
@@ -452,6 +475,41 @@
     setExpanded(true);
     renderDetail();
   }
+  // whom my status goes to: last choice, otherwise the other parents
+  function shareTargets(others) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('shareWith') || 'null'); } catch (e) {}
+    const ids = others.map((x) => x.user_id);
+    if (Array.isArray(saved)) { const k = saved.filter((id) => ids.includes(id)); if (k.length) return k; }
+    const parents = others.filter((x) => x.role === 'parent').map((x) => x.user_id);
+    return parents.length ? parents : ids;
+  }
+  // The parent's own position. iPhone lets a web app read the location only while it is open.
+  let geoWatch = null, lastSent = 0;
+  function shareMeOn() { try { return localStorage.getItem('shareMe') !== '0'; } catch (e) { return true; } }
+  function startShareMe() {
+    if (window.CSALADI_GPS_DEMO || !navigator.geolocation || geoWatch != null) return;
+    geoWatch = navigator.geolocation.watchPosition(async (pos) => {
+      const c = pos.coords, nowT = Date.now();
+      const prev = locations[me.user_id];
+      const moved = !prev || Math.hypot((c.latitude - prev.latitude) * 111000, (c.longitude - prev.longitude) * 75000) > 15;
+      if (nowT - lastSent < 15000 && !moved) return;
+      if (nowT - lastSent < 5000) return;
+      lastSent = nowT;
+      const row = { user_id: me.user_id, latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy,
+        speed: c.speed != null && c.speed >= 0 ? c.speed : null, heading: c.heading != null && c.heading >= 0 ? c.heading : null,
+        sharing: true, updated_at: new Date(pos.timestamp).toISOString() };
+      locations[me.user_id] = { ...(prev || {}), ...row };
+      drawMarkers(); drawAccuracy(); renderRail(); renderMembers();
+      await sb.from('locations').upsert(row);
+    }, (err) => { if (err.code === 1) toast('A helyzeted megosztásához engedélyezd a helyhozzáférést (Beállítások → Safari → Hely).', 9000); },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
+  async function stopShareMe() {
+    if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+    geoWatch = null;
+    if (!window.CSALADI_GPS_DEMO) await sb.from('locations').update({ sharing: false, updated_at: new Date().toISOString() }).eq('user_id', me.user_id);
+  }
   function renderDetail() {
     const m = memberById(detailId);
     if (!m) return setTab('family');
@@ -485,8 +543,19 @@
           RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
       }
     } else {
-      h += '<div class="card"><b>Állapotom</b><div class="chipRow">' + MY_STATUSES.map((q) => '<button class="chip" data-status="' + esc(q) + '">' + esc(q) + '</button>').join('') +
-        '<button class="chip" data-status="">Törlés</button></div></div>' +
+      const others = members.filter((x) => x.user_id !== me.user_id);
+      const chosen = shareTargets(others);
+      const seenBy = (m.status_to || []).map((id) => (memberById(id) || {}).name).filter(Boolean);
+      h += '<div class="card"><b>Állapotom</b>' +
+        (m.status_text ? '<div class="muted" style="margin-top:4px">Most: „' + esc(m.status_text) + '” · ' + (seenBy.length ? 'látja: ' + esc(seenBy.join(', ')) : 'senki nem látja') + '</div>' : '') +
+        '<div style="margin-top:10px;font-weight:700">Kivel osztod meg?</div>' +
+        (others.length ? '<div class="toggles">' + others.map((x) => '<label><input type="checkbox" data-share="' + esc(x.user_id) + '"' + (chosen.includes(x.user_id) ? ' checked' : '') + '> ' + esc(x.name) + ' <span class="muted">(' + esc(x.relation || (x.role === 'parent' ? 'Szülő' : 'Gyerek')) + ')</span></label>').join('') + '</div>'
+          : '<div class="muted">Még nincs más a családban.</div>') +
+        '<div class="chipRow">' + MY_STATUSES.map((q) => '<button class="chip" data-status="' + esc(q) + '">' + esc(q) + '</button>').join('') +
+        '<button class="chip" data-status="">Törlés</button></div>' +
+        '<div class="row" style="margin-top:8px"><input id="ownStatus" maxlength="60" placeholder="Saját szöveg, pl. 10 perc és otthon"><button class="chip" id="ownStatusSend">Küldés</button></div></div>' +
+        '<div class="card"><div class="row"><b>Helyzetem megosztása</b><button class="switch' + (shareMeOn() ? ' on' : '') + '" id="shareMe" aria-label="Helyzetem megosztása"><span></span></button></div>' +
+        '<div class="muted">iPhone-on akkor frissül, amikor az app nyitva van.</div></div>' +
         '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
         '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
@@ -500,12 +569,29 @@
       const { error } = await sb.rpc('send_message', { to_member: m.user_id, msg: b.dataset.msg });
       toast(error ? 'Nem sikerült elküldeni.' : 'Elküldve: ' + b.dataset.msg);
     }));
-    $('tab-detail').querySelectorAll('[data-status]').forEach((b) => (b.onclick = async () => {
-      const v = b.dataset.status;
-      await sb.rpc('set_my_profile', v ? { new_status: v } : { clear_status: true });
-      toast(v ? 'Állapot: ' + v : 'Állapot törölve');
+    const sendStatus = async (v) => {
+      let args = { clear_status: true };
+      if (v) {
+        const ids = [...$('tab-detail').querySelectorAll('[data-share]')].filter((c) => c.checked).map((c) => c.dataset.share);
+        if (!ids.length) return toast('Jelöld be, ki lássa.');
+        try { localStorage.setItem('shareWith', JSON.stringify(ids)); } catch (e) {}
+        args = { new_status: v, share_with: ids };
+      }
+      const { error } = await sb.rpc('set_my_profile', args);
+      if (error) return toast('Nem sikerült elküldeni.');
+      const names = v ? args.share_with.map((id) => (memberById(id) || {}).name).filter(Boolean).join(', ') : '';
+      toast(v ? 'Elküldve neki: ' + names : 'Állapot törölve');
       load();
-    }));
+    };
+    $('tab-detail').querySelectorAll('[data-status]').forEach((b) => (b.onclick = () => sendStatus(b.dataset.status)));
+    if ($('ownStatusSend')) $('ownStatusSend').onclick = () => { const v = $('ownStatus').value.trim(); if (v) sendStatus(v); };
+    if ($('shareMe')) $('shareMe').onclick = async () => {
+      const on = !shareMeOn();
+      try { localStorage.setItem('shareMe', on ? '1' : '0'); } catch (e) {}
+      if (on) startShareMe(); else await stopShareMe();
+      toast(on ? 'A családod látja, hol vagy.' : 'A helyzeted rejtve.');
+      renderDetail();
+    };
     if ($('detNotify')) $('detNotify').onclick = async () => {
       await sb.rpc('set_member_notify', { target: m.user_id, enabled: !m.notify_places });
       m.notify_places = !m.notify_places;

@@ -312,20 +312,39 @@ alter table public.members add column if not exists avatar_url text;
 alter table public.members add column if not exists status_text text check (char_length(status_text) <= 60);
 alter table public.members add column if not exists status_at timestamptz;
 
-create or replace function public.set_my_profile(new_status text default null, new_avatar_url text default null, clear_status boolean default false)
+-- Állapot (pl. „Úton vagyok haza”): a tag maga választja ki, ki láthatja.
+-- share_with = null → a család szülői; különben csak a felsoroltak.
+drop function if exists public.set_my_profile(text, text, boolean);
+create or replace function public.set_my_profile(
+  new_status text default null, new_avatar_url text default null,
+  clear_status boolean default false, share_with uuid[] default null)
 returns void language plpgsql security definer set search_path = public as $$
-declare fid uuid; nm text;
+declare fid uuid; rcpt uuid[];
 begin
-  select family_id, name into fid, nm from members where user_id = auth.uid();
+  select family_id into fid from members where user_id = auth.uid();
   if fid is null then raise exception 'not_in_family'; end if;
   if new_avatar_url is not null then
     update members set avatar_url = new_avatar_url where user_id = auth.uid();
   end if;
   if clear_status then
-    update members set status_text = null, status_at = now() where user_id = auth.uid();
-  elsif new_status is not null then
-    update members set status_text = left(new_status, 60), status_at = now() where user_id = auth.uid();
-    insert into family_alerts(family_id, user_id, kind, message) values (fid, auth.uid(), 'status', left(new_status, 60));
+    delete from member_status where user_id = auth.uid();
+  elsif new_status is not null and length(trim(new_status)) > 0 then
+    if share_with is null then
+      select array_agg(user_id) into rcpt from members
+        where family_id = fid and role = 'parent' and user_id <> auth.uid();
+    else
+      select array_agg(user_id) into rcpt from members
+        where family_id = fid and user_id = any(share_with) and user_id <> auth.uid();
+    end if;
+    rcpt := coalesce(rcpt, '{}');
+    insert into member_status(user_id, family_id, text, visible_to, updated_at)
+      values (auth.uid(), fid, left(trim(new_status), 60), rcpt, now())
+      on conflict (user_id) do update
+        set text = excluded.text, visible_to = excluded.visible_to, updated_at = now(), family_id = excluded.family_id;
+    if cardinality(rcpt) > 0 then
+      insert into family_alerts(family_id, user_id, kind, message, recipients)
+        values (fid, auth.uid(), 'status', left(trim(new_status), 60), rcpt);
+    end if;
   end if;
 end $$;
 
@@ -339,9 +358,39 @@ create table if not exists public.family_alerts (
   longitude double precision,
   created_at timestamptz not null default now()
 );
+alter table public.family_alerts add column if not exists recipients uuid[];  -- null = szokásos címzettek
 alter table public.family_alerts enable row level security;
 drop policy if exists "alerts read" on public.family_alerts;
-create policy "alerts read" on public.family_alerts for select using (family_id = public.my_family_id());
+create policy "alerts read" on public.family_alerts for select using (
+  family_id = public.my_family_id()
+  and (recipients is null or user_id = auth.uid() or auth.uid() = any(recipients))
+);
+
+create table if not exists public.member_status (
+  user_id uuid primary key references public.members(user_id) on delete cascade,
+  family_id uuid not null references public.families(id) on delete cascade,
+  text text not null check (char_length(text) <= 60),
+  visible_to uuid[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+alter table public.member_status enable row level security;
+drop policy if exists "status read" on public.member_status;
+create policy "status read" on public.member_status for select using (
+  family_id = public.my_family_id()
+  and (user_id = auth.uid() or auth.uid() = any(visible_to))
+);
+-- régi, mindenkinek látható állapotok áthelyezése (a szülők láthatják)
+insert into public.member_status(user_id, family_id, text, visible_to, updated_at)
+  select m.user_id, m.family_id, m.status_text,
+         coalesce((select array_agg(p.user_id) from public.members p
+                   where p.family_id = m.family_id and p.role = 'parent' and p.user_id <> m.user_id), '{}'),
+         coalesce(m.status_at, now())
+  from public.members m where m.status_text is not null
+  on conflict (user_id) do nothing;
+update public.members set status_text = null where status_text is not null;
+do $$ begin
+  alter publication supabase_realtime add table public.member_status;
+exception when duplicate_object then null; end $$;
 
 create or replace function public.send_sos()
 returns void language plpgsql security definer set search_path = public as $$
@@ -354,9 +403,9 @@ begin
     values (fid, auth.uid(), 'sos', 'SOS', l.latitude, l.longitude);
 end $$;
 
-revoke all on function public.set_my_profile(text, text, boolean) from public, anon;
+revoke all on function public.set_my_profile(text, text, boolean, uuid[]) from public, anon;
 revoke all on function public.send_sos() from public, anon;
-grant execute on function public.set_my_profile(text, text, boolean) to authenticated;
+grant execute on function public.set_my_profile(text, text, boolean, uuid[]) to authenticated;
 grant execute on function public.send_sos() to authenticated;
 
 do $$ begin

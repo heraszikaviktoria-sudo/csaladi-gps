@@ -13,7 +13,7 @@ webpush.setVapidDetails(
 );
 
 type Msg = { title: string; body: string };
-type Built = { msg: Msg; familyId: string; senderId: string; parentsOnly: boolean; createdAt: string };
+type Built = { msg: Msg; familyId: string; senderId: string; parentsOnly: boolean; createdAt: string; recipients?: string[] | null };
 
 async function buildPlaceEvent(id: number): Promise<Built | null> {
   const { data: ev } = await supabase.from('place_events').select('*').eq('id', id).single();
@@ -40,7 +40,7 @@ async function buildAlert(id: number): Promise<Built | null> {
   if (a.kind === 'sos') msg = { title: `SOS – ${name} segítséget kér!`, body: 'Nyisd meg a térképet, hogy lásd, hol van.' };
   else if (a.kind === 'noshow') msg = { title: `${name} nem érkezett meg időben`, body: `Még nincs itt: ${a.message}` };
   else msg = { title: name, body: a.message ?? '' };
-  return { familyId: a.family_id, senderId: a.user_id, parentsOnly: a.kind !== 'sos', createdAt: a.created_at, msg };
+  return { familyId: a.family_id, senderId: a.user_id, parentsOnly: a.kind !== 'sos', createdAt: a.created_at, msg, recipients: a.recipients };
 }
 
 Deno.serve(async (req) => {
@@ -53,7 +53,9 @@ Deno.serve(async (req) => {
   if (Date.now() - new Date(built.createdAt).getTime() > 10 * 60_000) return new Response('old');
 
   let q = supabase.from('members').select('user_id').eq('family_id', built.familyId).neq('user_id', built.senderId);
-  if (built.parentsOnly) q = q.eq('role', 'parent');
+  // the sender chose who may see it (e.g. a status shared with one person only)
+  if (built.recipients) q = q.in('user_id', built.recipients.length ? built.recipients : ['00000000-0000-0000-0000-000000000000']);
+  else if (built.parentsOnly) q = q.eq('role', 'parent');
   const { data: targets } = await q;
   const ids = (targets ?? []).map((p: { user_id: string }) => p.user_id);
   if (!ids.length) return new Response('nobody');

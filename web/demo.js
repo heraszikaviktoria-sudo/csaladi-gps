@@ -43,7 +43,11 @@
   back.forEach((p) => pushH(p, 40000));
   for (let i = 0; i < 20; i++) pushH({ ...S, speed: 0 }, 5 * 60000);
 
-  const data = { members, places, place_presence: presence, location_history: history, arrival_watches: [], family_messages: [], push_subscriptions: [] };
+  const member_status = [
+    { user_id: 'kid', family_id: 'f', text: 'Úton vagyok haza', visible_to: ['me', 'dad'], updated_at: iso(now - 4 * 60000) },
+    { user_id: 'dad', family_id: 'f', text: 'Indulok haza 10 perc múlva', visible_to: ['me'], updated_at: iso(now - 2 * 60000) },
+  ];
+  const data = { member_status, members, places, place_presence: presence, location_history: history, arrival_watches: [], family_messages: [], push_subscriptions: [] };
   const handlers = [];
   function emit(table, row) { handlers.filter((h) => h.table === table).forEach((h) => h.cb({ new: row })); }
 
@@ -77,7 +81,11 @@
     auth: { getSession: async () => ({ data: { session: { user: { id: 'me' } } } }), signInAnonymously: async () => ({ data: { user: { id: 'me' } } }) },
     from: q,
     rpc: async (fn, args) => {
-      if (fn === 'set_my_profile' && args.new_status) { members[0].status_text = args.new_status; members[0].status_at = iso(Date.now()); }
+      if (fn === 'set_my_profile' && args.new_status) {
+        const i = member_status.findIndex((x) => x.user_id === 'me'); if (i >= 0) member_status.splice(i, 1);
+        member_status.push({ user_id: 'me', family_id: 'f', text: args.new_status, visible_to: args.share_with || ['dad'], updated_at: iso(Date.now()) });
+      }
+      if (fn === 'set_my_profile' && args.clear_status) { const i = member_status.findIndex((x) => x.user_id === 'me'); if (i >= 0) member_status.splice(i, 1); }
       if (fn === 'set_my_profile' && args.new_avatar_url) members[0].avatar_url = args.new_avatar_url;
       if (fn === 'set_member_notify') members.find((m) => m.user_id === args.target).notify_places = args.enabled;
       if (fn === 'set_relation') members.find((m) => m.user_id === args.target).relation = args.rel;

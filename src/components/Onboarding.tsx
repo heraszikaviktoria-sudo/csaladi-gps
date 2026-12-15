@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Role, supabase } from '../lib/supabase';
+import { RELATIONS, roleForRelation, supabase } from '../lib/supabase';
 import { colors } from '../lib/theme';
 
 type Mode = 'choose' | 'create' | 'join';
@@ -22,7 +22,7 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState('');
   const [familyName, setFamilyName] = useState('');
   const [code, setCode] = useState('');
-  const [role, setRole] = useState<Role>('child');
+  const [relation, setRelation] = useState('Gyerek');
   const [busy, setBusy] = useState(false);
 
   async function create() {
@@ -49,8 +49,12 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
     const { error } = await supabase.rpc('join_family', {
       invite_code: code.trim(),
       my_name: name.trim(),
-      my_role: role,
+      my_role: roleForRelation(relation),
     });
+    if (!error) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) await supabase.rpc('set_relation', { target: data.session.user.id, rel: relation });
+    }
     setBusy(false);
     if (error) {
       Alert.alert('Hiba', error.message.includes('invalid_code') ? 'Ilyen kód nincs. Kérd el újra.' : 'Nem sikerült csatlakozni.');
@@ -100,9 +104,10 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
                 maxLength={6}
               />
               <Text style={styles.label}>Ki vagy a családban?</Text>
-              <View style={styles.row}>
-                <Chip label="Gyerek" active={role === 'child'} onPress={() => setRole('child')} />
-                <Chip label="Szülő" active={role === 'parent'} onPress={() => setRole('parent')} />
+              <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                {RELATIONS.map((r) => (
+                  <Chip key={r} label={r} active={relation === r} onPress={() => setRelation(r)} />
+                ))}
               </View>
               <Button label="Csatlakozás" onPress={join} busy={busy} />
             </>
@@ -162,7 +167,7 @@ const styles = StyleSheet.create({
   },
   code: { letterSpacing: 6, fontSize: 22, textAlign: 'center', fontWeight: '700' },
   row: { flexDirection: 'row', gap: 10 },
-  chip: { flex: 1, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.primary, alignItems: 'center' },
+  chip: { minWidth: 96, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.primary, alignItems: 'center' },
   chipActive: { backgroundColor: colors.primary },
   chipText: { fontSize: 16, fontWeight: '600', color: colors.primary },
   button: { backgroundColor: colors.primary, padding: 16, borderRadius: 14, alignItems: 'center', marginTop: 20 },

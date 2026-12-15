@@ -6,81 +6,123 @@
 <title>Családi GPS</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Családi GPS">
 <meta name="theme-color" content="#2E7D5B">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <style>
-  :root { --p:#2E7D5B; --pl:#E3F2EA; --bg:#F7F9F8; --t:#1C2B24; --m:#6B7C74; --d:#C0392B; --b:#DDE5E1; }
+  :root { --p:#2E7D5B; --pl:#E3F2EA; --bg:#F4F6F5; --t:#1C2B24; --m:#5E6E66; --d:#C0392B; --b:#DDE5E1; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--t);
+  html, body { margin:0; height:100%; background:#2A3441; color:var(--t);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; }
   .hidden { display:none !important; }
-  #onboard { padding: calc(env(safe-area-inset-top) + 48px) 24px 24px; max-width:480px; margin:0 auto; }
-  .logo { font-size:56px; text-align:center; }
-  h1 { font-size:30px; text-align:center; margin:8px 0 4px; }
+  button { font-family:inherit; cursor:pointer; }
+  #onboard { background:var(--bg); min-height:100%; padding: calc(env(safe-area-inset-top) + 48px) 24px 24px; }
+  #onboard > * { max-width:480px; margin-left:auto; margin-right:auto; }
+  .logo { width:72px; height:72px; border-radius:22px; background:var(--p); margin:0 auto; display:flex; align-items:center; justify-content:center; }
+  h1 { font-size:30px; text-align:center; margin:12px 0 4px; }
   .sub { color:var(--m); text-align:center; margin-bottom:28px; }
   label { display:block; font-weight:600; font-size:14px; margin:16px 0 6px; }
   input { width:100%; padding:14px; font-size:17px; border:1px solid var(--b); border-radius:12px; background:#fff; color:var(--t); }
   #code { text-align:center; letter-spacing:6px; font-size:22px; font-weight:700; text-transform:uppercase; }
-  button { width:100%; padding:16px; margin-top:20px; border:0; border-radius:14px; font-size:17px; font-weight:700;
-    background:var(--p); color:#fff; }
-  button.sec { background:var(--pl); color:var(--p); }
-  button.link { background:none; color:var(--m); font-weight:400; font-size:15px; }
-  #main { position:fixed; inset:0; display:flex; flex-direction:column; }
-  #map { flex:1; }
-  #views { position:absolute; top:calc(env(safe-area-inset-top) + 12px); right:12px; z-index:10; display:flex;
-    background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.2); overflow:hidden; }
-  #views button { width:auto; margin:0; padding:9px 12px; border-radius:0; font-size:14px; background:#fff; color:var(--t); }
-  #views button.on { background:var(--p); color:#fff; }
-  #locate { position:absolute; top:calc(env(safe-area-inset-top) + 12px); left:12px; z-index:10; width:auto; margin:0;
-    padding:9px 12px; font-size:14px; border-radius:12px; background:#fff; color:var(--t); box-shadow:0 2px 8px rgba(0,0,0,.2); }
-  #sheet { background:#fff; border-radius:20px 20px 0 0; margin-top:-20px; z-index:500; position:relative;
-    padding:16px 20px calc(env(safe-area-inset-bottom) + 8px); box-shadow:0 -4px 16px rgba(0,0,0,.08); }
-  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-  #fname { font-size:20px; font-weight:800; margin:0; }
-  #invite { width:auto; margin:0; padding:6px 12px; border-radius:20px; font-size:14px; background:var(--pl); color:var(--p); }
-  #list { max-height:34vh; overflow-y:auto; margin-top:8px; }
-  .member { display:flex; align-items:center; gap:12px; padding:10px 0; }
-  .dot { width:40px; height:40px; border-radius:20px; color:#fff; font-weight:800; font-size:17px;
-    display:flex; align-items:center; justify-content:center; flex:none; }
-  .mname { font-weight:600; font-size:16px; }
+  .btn { display:block; width:100%; padding:16px; margin-top:20px; border:0; border-radius:14px; font-size:17px; font-weight:700; background:var(--p); color:#fff; }
+  .btn.sec { background:var(--pl); color:var(--p); }
+  .link { background:none; border:0; color:var(--m); font-size:15px; padding:10px; width:100%; }
+  #main { position:fixed; inset:0; }
+  #map { position:absolute; inset:0; }
+  .glass { background:rgba(255,255,255,.95); border:0; border-radius:16px; box-shadow:0 2px 10px rgba(0,0,0,.25); color:var(--t); }
+  .fab { width:48px; height:48px; display:flex; align-items:center; justify-content:center; padding:0; }
+  #topbar { position:absolute; z-index:10; top:calc(env(safe-area-inset-top) + 10px); left:14px; right:14px; display:flex; gap:10px; }
+  #fname { flex:1; height:48px; padding:0 16px; text-align:left; font-size:18px; font-weight:800; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  #rail { position:absolute; z-index:10; top:calc(env(safe-area-inset-top) + 72px); left:0; display:flex; flex-direction:column; gap:6px;
+    padding:6px 6px 6px 4px; border-radius:0 18px 18px 0; }
+  #rail button { width:38px; height:38px; border-radius:19px; border:0; color:#fff; font-weight:800; font-size:15px; }
+  #fabs { position:absolute; z-index:10; right:14px; display:flex; flex-direction:column; gap:10px; transition:bottom .3s; }
+  #layers { position:absolute; z-index:11; right:72px; width:210px; padding:8px; display:flex; flex-direction:column; gap:4px; background:#fff; border-radius:16px; box-shadow:0 6px 24px rgba(0,0,0,.3); }
+  #layers button { height:44px; border:0; border-radius:10px; text-align:left; padding:0 12px; font-size:15px; font-weight:600; background:#fff; color:var(--t); }
+  #layers button.on { background:var(--pl); color:#0F6B55; }
+  #sheet { position:absolute; z-index:12; left:0; right:0; bottom:0; height:var(--sh); transition:height .3s; background:#fff;
+    border-radius:26px 26px 0 0; box-shadow:0 -6px 24px rgba(0,0,0,.25); padding:6px 18px calc(env(safe-area-inset-bottom) + 10px);
+    display:flex; flex-direction:column; }
+  #handle { align-self:center; width:90px; height:24px; border:0; background:none; display:flex; align-items:center; justify-content:center; }
+  #handle span { width:44px; height:5px; border-radius:3px; background:#C9D2CD; }
+  #tabs { display:flex; gap:8px; margin:4px 0 6px; }
+  #tabs button { flex:1; height:44px; border:0; border-radius:14px; font-size:14px; font-weight:700; background:#F0F3F1; color:var(--t); }
+  #tabs button.on { background:var(--t); color:#fff; }
+  .tab { flex:1; overflow-y:auto; }
+  .member { display:flex; align-items:center; gap:14px; padding:10px 0; border-bottom:1px solid #EEF2F0; }
+  .dot { width:52px; height:52px; border-radius:26px; color:#fff; font-weight:800; font-size:20px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .mname { font-weight:700; font-size:17px; }
+  .mstat { font-weight:600; font-size:15px; }
   .muted { color:var(--m); font-size:13px; margin-top:2px; }
-  .pin { width:34px; height:34px; border-radius:17px; border:3px solid #fff; color:#fff; font-weight:800;
-    display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.35); }
-  #leave { color:var(--d); font-size:14px; margin-top:4px; padding:10px; }
-  #tabs { display:flex; background:var(--bg); border-radius:12px; padding:3px; margin:10px 0 4px; }
-  #tabs button { margin:0; padding:8px; font-size:14px; border-radius:10px; background:none; color:var(--m); }
-  #tabs button.on { background:#fff; color:var(--t); box-shadow:0 1px 3px rgba(0,0,0,.1); }
-  .tab { max-height:38vh; overflow-y:auto; }
-  select { flex:1; padding:10px; font-size:15px; border:1px solid var(--b); border-radius:10px; background:#fff; color:var(--t); margin-top:8px; }
-  .seg { display:flex; gap:12px; padding:9px 0; border-bottom:1px solid var(--bg); }
-  .seg .ico { width:32px; height:32px; border-radius:16px; display:flex; align-items:center; justify-content:center; flex:none; font-size:16px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  select { flex:1; padding:10px; font-size:16px; border:1px solid var(--b); border-radius:10px; background:#fff; color:var(--t); }
+  .seg { display:flex; gap:12px; padding:9px 0; border-bottom:1px solid #EEF2F0; align-items:center; }
+  .seg .ico { width:32px; height:32px; border-radius:16px; display:flex; align-items:center; justify-content:center; flex:none; }
   .seg .t { font-weight:600; font-size:15px; }
-  .place { padding:10px 0; border-bottom:1px solid var(--bg); }
-  .place .pn { font-weight:600; font-size:16px; }
+  .place { padding:10px 0; border-bottom:1px solid #EEF2F0; }
+  .place .pn { font-weight:700; font-size:16px; }
   .toggles { display:flex; gap:14px; margin-top:6px; font-size:14px; align-items:center; flex-wrap:wrap; }
   .toggles label { display:flex; align-items:center; gap:6px; margin:0; font-weight:400; }
   .toggles input { width:auto; }
-  .toggles select { flex:none; margin:0; padding:4px 6px; font-size:14px; }
-  .small { width:auto !important; margin:0 !important; padding:4px 8px !important; font-size:14px !important; }
-  #pickHint, #toast { position:absolute; left:12px; right:12px; top:calc(env(safe-area-inset-top) + 60px); z-index:20;
-    background:var(--t); color:#fff; padding:12px 14px; border-radius:12px; font-size:15px; text-align:center; }
+  .toggles select { flex:none; padding:4px 6px; font-size:14px; }
+  .small { background:none; border:0; color:var(--m); font-size:14px; padding:6px 8px; }
+  #pickHint, #toast { position:absolute; left:14px; right:14px; z-index:20; top:calc(env(safe-area-inset-top) + 70px);
+    background:var(--t); color:#fff; padding:12px 14px; border-radius:14px; font-size:15px; text-align:center; }
   #toast { background:var(--p); }
-  .pin { transition: none; }
-  #installHint { background:var(--pl); color:var(--p); border-radius:12px; padding:10px 12px; font-size:14px; margin-top:8px; }
+  #installHint { background:var(--pl); color:#0F6B55; border-radius:12px; padding:10px 12px; font-size:14px; margin:4px 0; }
+  .familyActions { display:flex; gap:8px; margin-top:12px; }
+  .familyActions button { flex:1; height:44px; border:0; border-radius:14px; font-weight:700; font-size:14px; background:var(--pl); color:#0F6B55; }
+  /* map pins */
+  .pinwrap { position:relative; width:44px; height:52px; }
+  .pin { position:absolute; left:2px; top:0; width:40px; height:40px; border-radius:20px 20px 20px 4px; transform:rotate(-45deg);
+    border:3px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+  .pin span { display:flex; width:100%; height:100%; align-items:center; justify-content:center; transform:rotate(45deg); color:#fff; font-weight:800; font-size:16px; }
+  .badge { position:absolute; right:-10px; top:-8px; width:28px; height:28px; border-radius:14px; background:#fff; box-shadow:0 2px 6px rgba(0,0,0,.35);
+    display:flex; align-items:center; justify-content:center; }
+  .badge svg { overflow:visible; }
+  .f1 { animation: step .7s ease-in-out infinite; }
+  .f2 { animation: step .7s ease-in-out infinite .35s; }
+  @keyframes step { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+  .bus { animation: ride .5s ease-in-out infinite; }
+  .speedlines { animation: lines .6s linear infinite; }
+  @keyframes ride { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+  @keyframes lines { 0% { transform: translateX(2px); opacity:1; } 100% { transform: translateX(-4px); opacity:0; } }
+  #sos { position:absolute; z-index:30; left:14px; right:14px; top:calc(env(safe-area-inset-top) + 70px); background:#C0392B; color:#fff;
+    border-radius:16px; padding:14px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #sos b { font-size:18px; display:block; }
+  #sos button { margin-top:10px; width:100%; height:44px; border:0; border-radius:12px; background:#fff; color:#C0392B; font-weight:800; font-size:15px; }
+  .bubble { position:absolute; left:50%; bottom:54px; transform:translateX(-50%); white-space:nowrap; background:#fff; color:var(--t);
+    border-radius:12px; padding:5px 9px; font-size:12px; font-weight:700; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+  .pin img, .dot img, #rail img { width:100%; height:100%; object-fit:cover; border-radius:inherit; }
+  .pin img { transform:rotate(45deg); border-radius:50%; }
+  .det h2 { font-size:28px; margin:4px 0 0; display:flex; align-items:center; gap:10px; }
+  .online { width:10px; height:10px; border-radius:5px; background:#34C77B; display:inline-block; }
+  .chipRow { display:flex; gap:8px; overflow-x:auto; padding:6px 0; }
+  .chip { flex:none; height:40px; padding:0 14px; border:1px solid var(--b); border-radius:20px; background:#fff; font-size:14px; font-weight:600; color:var(--t); }
+  .card { border:1px solid #E6ECE9; border-radius:16px; padding:12px 14px; margin-top:10px; }
+  .card .row b { font-size:15px; }
+  .bat { border:1px solid var(--b); border-radius:12px; padding:4px 10px; font-size:14px; font-weight:700; }
+  .actions { display:flex; gap:8px; margin-top:10px; }
+  .actions a, .actions button { flex:1; height:44px; border:0; border-radius:14px; background:#F0F3F1; color:var(--t); font-weight:700; font-size:14px;
+    display:flex; align-items:center; justify-content:center; text-decoration:none; }
+  .switch { width:52px; height:30px; border-radius:15px; border:0; padding:3px; background:#C3CCC7; display:flex; }
+  .switch.on { background:var(--p); justify-content:flex-end; }
+  .switch span { width:24px; height:24px; border-radius:12px; background:#fff; }
+  input[type=time] { width:auto; padding:8px; font-size:16px; }
+  @media (prefers-reduced-motion: reduce) { .f1, .f2, .bus, .speedlines { animation: none; } }
 </style>
 </head>
 <body>
 <div id="onboard" class="hidden">
-  <div class="logo">📍</div>
+  <div class="logo"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></div>
   <h1>Családi GPS</h1>
   <div class="sub">Lássátok egymást a térképen. Reklámok nélkül.</div>
   <div id="choose">
-    <button id="btnCreate">Új családot hozok létre</button>
-    <button id="btnJoin" class="sec">Van meghívókódom</button>
+    <button id="btnCreate" class="btn">Új családot hozok létre</button>
+    <button id="btnJoin" class="btn sec">Van meghívókódom</button>
   </div>
   <div id="form" class="hidden">
     <label for="myname">A neved</label>
@@ -93,38 +135,51 @@
       <label for="code">Meghívókód</label>
       <input id="code" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
     </div>
-    <button id="btnGo">Tovább</button>
+    <button id="btnGo" class="btn">Tovább</button>
     <button id="btnBack" class="link">Vissza</button>
   </div>
 </div>
 
 <div id="main" class="hidden">
   <div id="map"></div>
-  <div id="views">
-    <button data-view="2d" class="on">2D</button>
-    <button data-view="3d">3D</button>
-    <button data-view="sat">Műhold</button>
+  <div id="topbar">
+    <button id="settingsBtn" class="glass fab" aria-label="Család és beállítások"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1C2B24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
+    <button id="fname" class="glass"></button>
   </div>
-  <button id="locate">Mindenki</button>
+  <div id="rail" class="glass"></div>
+  <div id="fabs">
+    <button id="locate" class="glass fab" aria-label="Mindenki a térképen"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1C2B24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button id="layersBtn" class="glass fab" aria-label="Térképnézet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1C2B24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+    <button id="addPlaceFab" class="glass fab" aria-label="Új hely"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1C2B24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  </div>
+  <div id="layers" class="hidden">
+    <button data-view="dark">Sötét utcatérkép</button>
+    <button data-view="light">Világos utcatérkép</button>
+    <button data-view="sat">Műhold</button>
+    <button data-view="3d" id="btn3d">3D épületek: ki</button>
+  </div>
   <div id="pickHint" class="hidden">Koppints a térképen az új hely közepére</div>
   <div id="toast" class="hidden"></div>
+  <div id="sos" class="hidden"></div>
+  <input id="photoInput" type="file" accept="image/*" class="hidden">
   <div id="sheet">
-    <div class="row">
-      <h2 id="fname"></h2>
-      <button id="invite" class="hidden"></button>
-    </div>
-    <div id="installHint" class="hidden">Tipp: Safari → Megosztás gomb → „Főképernyőhöz adás”, és appként nyílik meg.</div>
+    <button id="handle" aria-label="Panel fel vagy le"><span></span></button>
     <div id="tabs">
       <button data-tab="family" class="on">Család</button>
       <button data-tab="route">Útvonal</button>
       <button data-tab="places">Helyek</button>
     </div>
+    <div id="tab-detail" class="tab hidden"></div>
     <div id="tab-family" class="tab">
+      <div id="installHint" class="hidden">Tipp: Safari → Megosztás → „Főképernyőhöz adás”, és appként nyílik meg.</div>
       <div id="list"></div>
-      <button id="leave" class="link">Kilépés a családból</button>
+      <div class="familyActions">
+        <button id="invite">Meghívás</button>
+        <button id="leave">Kilépés</button>
+      </div>
     </div>
     <div id="tab-route" class="tab hidden">
-      <div class="row" style="gap:8px">
+      <div class="row">
         <select id="routeWho"></select>
         <select id="routeDay">
           <option value="0">Ma</option>
@@ -136,14 +191,15 @@
     </div>
     <div id="tab-places" class="tab hidden">
       <div id="placeList"></div>
-      <button id="addPlace" class="sec">+ Új hely</button>
-      <button id="pushBtn" class="sec hidden">Értesítések bekapcsolása ezen a telefonon</button>
+      <button id="addPlace" class="btn sec">+ Új hely a térképen</button>
+      <button id="pushBtn" class="btn sec hidden">Értesítések bekapcsolása ezen a telefonon</button>
       <div id="pushInfo" class="muted" style="text-align:center;margin-top:8px"></div>
     </div>
   </div>
 </div>
 
 <script src="config.js"></script>
+<script src="demo.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="app.js"></script>

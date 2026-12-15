@@ -42,6 +42,15 @@
         {
           "androidGoogleMapsApiKey": ""
         }
+      ],
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "A profilképed kiválasztásához kell.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
       ]
     ],
     "scheme": "csaladigps"

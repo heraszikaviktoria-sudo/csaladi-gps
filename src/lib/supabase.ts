@@ -23,7 +23,15 @@ export type Member = {
   family_id: string;
   name: string;
   role: Role;
+  relation?: string | null;
+  avatar_url?: string | null;
+  status_text?: string | null;
+  status_at?: string | null;
+  phone?: string | null;
 };
+
+export const RELATIONS = ['Gyerek', 'Testvér', 'Anya', 'Apa', 'Nagymama', 'Nagypapa', 'Egyéb'];
+export const roleForRelation = (rel: string): Role => (rel === 'Gyerek' || rel === 'Testvér' ? 'child' : 'parent');
 
 export type MemberLocation = {
   user_id: string;
@@ -32,6 +40,7 @@ export type MemberLocation = {
   accuracy: number | null;
   speed: number | null;
   heading: number | null;
+  battery?: number | null;
   sharing: boolean;
   updated_at: string;
 };
@@ -51,6 +60,7 @@ export type Fix = {
   accuracy: number | null;
   speed: number | null; // m/s
   heading: number | null;
+  battery: number | null; // 0-100
   timestamp: number;
 };
 
@@ -65,6 +75,7 @@ export async function saveMyLocation(fix: Fix) {
     accuracy: fix.accuracy,
     speed: fix.speed != null && fix.speed >= 0 ? fix.speed : null,
     heading: fix.heading != null && fix.heading >= 0 ? fix.heading : null,
+    battery: fix.battery,
     sharing: true,
     updated_at: new Date(fix.timestamp).toISOString(),
   });

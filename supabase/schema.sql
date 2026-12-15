@@ -305,3 +305,190 @@ exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.places;
 exception when duplicate_object then null; end $$;
+
+-- ============ Profilkép, állapot, SOS ============
+
+alter table public.members add column if not exists avatar_url text;
+alter table public.members add column if not exists status_text text check (char_length(status_text) <= 60);
+alter table public.members add column if not exists status_at timestamptz;
+
+create or replace function public.set_my_profile(new_status text default null, new_avatar_url text default null, clear_status boolean default false)
+returns void language plpgsql security definer set search_path = public as $$
+declare fid uuid; nm text;
+begin
+  select family_id, name into fid, nm from members where user_id = auth.uid();
+  if fid is null then raise exception 'not_in_family'; end if;
+  if new_avatar_url is not null then
+    update members set avatar_url = new_avatar_url where user_id = auth.uid();
+  end if;
+  if clear_status then
+    update members set status_text = null, status_at = now() where user_id = auth.uid();
+  elsif new_status is not null then
+    update members set status_text = left(new_status, 60), status_at = now() where user_id = auth.uid();
+    insert into family_alerts(family_id, user_id, kind, message) values (fid, auth.uid(), 'status', left(new_status, 60));
+  end if;
+end $$;
+
+create table if not exists public.family_alerts (
+  id bigint generated always as identity primary key,
+  family_id uuid not null references public.families(id) on delete cascade,
+  user_id uuid not null references public.members(user_id) on delete cascade,
+  kind text not null check (kind in ('sos', 'status')),
+  message text,
+  latitude double precision,
+  longitude double precision,
+  created_at timestamptz not null default now()
+);
+alter table public.family_alerts enable row level security;
+drop policy if exists "alerts read" on public.family_alerts;
+create policy "alerts read" on public.family_alerts for select using (family_id = public.my_family_id());
+
+create or replace function public.send_sos()
+returns void language plpgsql security definer set search_path = public as $$
+declare fid uuid; l record;
+begin
+  select family_id into fid from members where user_id = auth.uid();
+  if fid is null then raise exception 'not_in_family'; end if;
+  select latitude, longitude into l from locations where user_id = auth.uid();
+  insert into family_alerts(family_id, user_id, kind, message, latitude, longitude)
+    values (fid, auth.uid(), 'sos', 'SOS', l.latitude, l.longitude);
+end $$;
+
+revoke all on function public.set_my_profile(text, text, boolean) from public, anon;
+revoke all on function public.send_sos() from public, anon;
+grant execute on function public.set_my_profile(text, text, boolean) to authenticated;
+grant execute on function public.send_sos() to authenticated;
+
+do $$ begin
+  alter publication supabase_realtime add table public.family_alerts;
+exception when duplicate_object then null; end $$;
+
+-- Profilképek tárolója (nyilvános olvasás, mindenki csak a saját képét írhatja)
+do $$ begin
+  if exists (select 1 from pg_namespace where nspname = 'storage') then
+    insert into storage.buckets (id, name, public) values ('avatars', 'avatars', true) on conflict (id) do nothing;
+    drop policy if exists "avatar upload" on storage.objects;
+    create policy "avatar upload" on storage.objects for insert to authenticated
+      with check (bucket_id = 'avatars' and name = auth.uid()::text || '.jpg');
+    drop policy if exists "avatar update" on storage.objects;
+    create policy "avatar update" on storage.objects for update to authenticated
+      using (bucket_id = 'avatars' and name = auth.uid()::text || '.jpg');
+  end if;
+end $$;
+
+-- ============ Tag részletek: akkumulátor, telefonszám, üzenetek, késés-figyelés ============
+
+alter table public.locations add column if not exists battery smallint check (battery between 0 and 100);
+alter table public.members add column if not exists phone text check (char_length(phone) <= 30);
+alter table public.members add column if not exists notify_places boolean not null default true;
+
+alter table public.family_alerts drop constraint if exists family_alerts_kind_check;
+alter table public.family_alerts add constraint family_alerts_kind_check check (kind in ('sos', 'status', 'noshow'));
+
+create or replace function public.set_my_phone(new_phone text)
+returns void language sql security definer set search_path = public as $$
+  update members set phone = nullif(left(trim(new_phone), 30), '') where user_id = auth.uid()
+$$;
+
+-- Szülő: egy családtag hely-értesítéseinek ki/be kapcsolása
+create or replace function public.set_member_notify(target uuid, enabled boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.i_am_parent() then raise exception 'not_parent'; end if;
+  update members set notify_places = enabled where user_id = target and family_id = public.my_family_id();
+end $$;
+
+-- Gyors üzenetek a családon belül (pl. „Szeretlek”, „Lassíts”)
+create table if not exists public.family_messages (
+  id bigint generated always as identity primary key,
+  family_id uuid not null references public.families(id) on delete cascade,
+  from_user uuid not null references public.members(user_id) on delete cascade,
+  to_user uuid not null references public.members(user_id) on delete cascade,
+  body text not null check (char_length(body) between 1 and 120),
+  created_at timestamptz not null default now()
+);
+create index if not exists family_messages_to_idx on public.family_messages(to_user, created_at);
+alter table public.family_messages enable row level security;
+drop policy if exists "messages read" on public.family_messages;
+create policy "messages read" on public.family_messages for select
+  using (family_id = public.my_family_id() and (to_user = auth.uid() or from_user = auth.uid()));
+
+create or replace function public.send_message(to_member uuid, msg text)
+returns void language plpgsql security definer set search_path = public as $$
+declare fid uuid;
+begin
+  fid := public.my_family_id();
+  if fid is null or not exists (select 1 from members where user_id = to_member and family_id = fid) then
+    raise exception 'bad_target';
+  end if;
+  insert into family_messages(family_id, from_user, to_user, body) values (fid, auth.uid(), to_member, left(msg, 120));
+  delete from family_messages where family_id = fid and created_at < now() - interval '30 days';
+end $$;
+
+-- „Ha nem ér oda időre” figyelés
+create table if not exists public.arrival_watches (
+  id uuid primary key default gen_random_uuid(),
+  family_id uuid not null default public.my_family_id() references public.families(id) on delete cascade,
+  user_id uuid not null references public.members(user_id) on delete cascade,
+  place_id uuid not null references public.places(id) on delete cascade,
+  due_at timestamptz not null,
+  done boolean not null default false,
+  created_at timestamptz not null default now()
+);
+alter table public.arrival_watches enable row level security;
+drop policy if exists "watches read" on public.arrival_watches;
+create policy "watches read" on public.arrival_watches for select using (family_id = public.my_family_id());
+drop policy if exists "watches write" on public.arrival_watches;
+create policy "watches write" on public.arrival_watches for all
+  using (family_id = public.my_family_id() and public.i_am_parent())
+  with check (family_id = public.my_family_id() and public.i_am_parent());
+
+create or replace function public.check_arrival_watches()
+returns void language plpgsql security definer set search_path = public as $$
+declare w record;
+begin
+  for w in select a.*, p.name as place_name from arrival_watches a join places p on p.id = a.place_id
+           where not a.done and a.due_at <= now() loop
+    update arrival_watches set done = true where id = w.id;
+    if not exists (select 1 from place_presence where user_id = w.user_id and place_id = w.place_id and inside) then
+      insert into family_alerts(family_id, user_id, kind, message) values (w.family_id, w.user_id, 'noshow', w.place_name);
+    end if;
+  end loop;
+  -- an arrival before the deadline closes the watch
+  update arrival_watches a set done = true from place_presence pp
+    where not a.done and pp.user_id = a.user_id and pp.place_id = a.place_id and pp.inside;
+  delete from arrival_watches where done and created_at < now() - interval '7 days';
+end $$;
+revoke all on function public.check_arrival_watches() from public, anon, authenticated;
+
+revoke all on function public.set_my_phone(text) from public, anon;
+revoke all on function public.set_member_notify(uuid, boolean) from public, anon;
+revoke all on function public.send_message(uuid, text) from public, anon;
+grant execute on function public.set_my_phone(text) to authenticated;
+grant execute on function public.set_member_notify(uuid, boolean) to authenticated;
+grant execute on function public.send_message(uuid, text) to authenticated;
+
+do $$ begin
+  alter publication supabase_realtime add table public.family_messages;
+exception when duplicate_object then null; end $$;
+
+-- Percenkénti ellenőrzés (Supabase-en a pg_cron bővítménnyel)
+do $$ begin
+  create extension if not exists pg_cron;
+  perform cron.unschedule(jobid) from cron.job where jobname = 'arrival-watches';
+  perform cron.schedule('arrival-watches', '* * * * *', 'select public.check_arrival_watches()');
+exception when others then raise notice 'pg_cron not available: %', sqlerrm;
+end $$;
+
+-- ============ Családi kapcsolat címkéje (Anya, Apa, Testvér, Nagymama…) ============
+alter table public.members add column if not exists relation text check (char_length(relation) <= 20);
+
+create or replace function public.set_relation(target uuid, rel text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if target <> auth.uid() and not public.i_am_parent() then raise exception 'not_parent'; end if;
+  update members set relation = nullif(left(trim(rel), 20), '')
+    where user_id = target and family_id = public.my_family_id();
+end $$;
+revoke all on function public.set_relation(uuid, text) from public, anon;
+grant execute on function public.set_relation(uuid, text) to authenticated;

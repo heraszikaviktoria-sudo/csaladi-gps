@@ -1,76 +1,97 @@
 (function () {
   const cfg = window.CSALADI_GPS_CONFIG || {};
+  const DEMO = !!window.CSALADI_GPS_DEMO;
   const $ = (id) => document.getElementById(id);
-  const COLORS = ['#2E7D5B', '#3367D6', '#E67E22', '#8E44AD', '#C0392B', '#16A085'];
+  const COLORS = ['#2E7D5B', '#4C8DFF', '#E67E22', '#8E44AD', '#C0392B', '#16A085'];
+  const RELATIONS = ['Anya', 'Apa', 'Gyerek', 'Testvér', 'Nagymama', 'Nagypapa', 'Nagynéni', 'Nagybácsi', 'Egyéb'];
+  const QUICK_TO_CHILD = ['Szeretlek ❤', 'Lassíts!', 'Hívj fel', 'Gyere haza', 'Hol vagy?'];
+  const MY_STATUSES = ['Úton vagyok haza', 'Minden rendben', 'Késni fogok', 'Hívj fel'];
   const MODES = {
-    stop: { label: 'Egy helyen', icon: '📍', color: '#6B7C74' },
-    walk: { label: 'Gyalog', icon: '🚶', color: '#2E7D5B' },
-    bike: { label: 'Kerékpár, roller vagy lassú jármű', icon: '🚲', color: '#E67E22' },
-    vehicle: { label: 'Járművel (busz, troli, villamos, autó)', icon: '🚌', color: '#3367D6' },
+    stop: { label: 'Egy helyen', color: '#8A97A6' },
+    walk: { label: 'Gyalog', color: '#34C77B' },
+    bike: { label: 'Kerékpár, roller vagy lassú jármű', color: '#E67E22' },
+    vehicle: { label: 'Járművel (busz, troli, villamos, autó)', color: '#4C8DFF' },
   };
 
-  if (!cfg.supabaseUrl || cfg.supabaseUrl.includes('xxxx')) {
-    document.body.innerHTML = '<p style="padding:40px;text-align:center">Hiányzó beállítás: töltsd ki a config.js fájlt.</p>';
-    return;
-  }
   let swReg = null;
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then((r) => (swReg = r)).catch(() => {});
+  if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then((r) => (swReg = r)).catch(() => {});
 
-  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
+  const sb = DEMO ? window.CSALADI_GPS_DEMO_CLIENT : window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
   });
 
   // ---------- state ----------
-  let me = null;
-  let members = [];
-  let locations = {};
-  let places = [];
-  let presence = [];
-  let map = null;
-  let view = '2d';
-  const markers = {}; // user_id -> { marker, el, pos:[lng,lat] }
-  let fitted = false;
-  let channel = null;
-  let mode = 'create';
-  let picking = false;
-  let tab = 'family';
+  let me = null, members = [], locations = {}, places = [], presence = [], family = null;
+  let map = null, view = 'dark', threeD = false, fitted = false, channel = null;
+  let mode = 'create', picking = false, tab = 'family', expanded = false, detailId = null;
+  const markers = {};
 
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const hm = (d) => d.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
-
-  function timeAgo(iso) {
-    const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-    if (mins < 1) return 'most';
-    if (mins < 60) return mins + ' perce';
-    const h = Math.round(mins / 60);
-    if (h < 24) return h + ' órája';
-    return Math.round(h / 24) + ' napja';
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const hm = (d) => new Date(d).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
+  const minsSince = (iso) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  function ago(iso) {
+    const m = minsSince(iso);
+    if (m < 1) return 'most';
+    if (m < 60) return m + ' perce';
+    if (m < 1440) return Math.round(m / 60) + ' órája';
+    return Math.round(m / 1440) + ' napja';
   }
-
-  function dist(a, b) { // meters, [lat,lng]
-    const R = 6371000, toR = Math.PI / 180;
-    const dLat = (b[0] - a[0]) * toR, dLng = (b[1] - a[1]) * toR;
-    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLng / 2) ** 2;
+  function duration(iso) {
+    const m = minsSince(iso);
+    if (m < 60) return m + ' perce';
+    return Math.floor(m / 60) + ' óra ' + (m % 60) + ' perce';
+  }
+  function dist(a, b) {
+    const R = 6371000, r = Math.PI / 180;
+    const x = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(x));
   }
-
   function circle(lat, lng, radius) {
     const pts = [];
     for (let i = 0; i <= 64; i++) {
       const a = (i / 64) * 2 * Math.PI;
-      const dLat = (radius * Math.cos(a)) / 111320;
-      const dLng = (radius * Math.sin(a)) / (111320 * Math.cos((lat * Math.PI) / 180));
-      pts.push([lng + dLng, lat + dLat]);
+      pts.push([lng + (radius * Math.sin(a)) / (111320 * Math.cos((lat * Math.PI) / 180)), lat + (radius * Math.cos(a)) / 111320]);
     }
     return pts;
   }
-
-  function toast(text) {
+  function toast(text, ms) {
     const t = $('toast');
     t.textContent = text;
     t.classList.remove('hidden');
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => t.classList.add('hidden'), 5000);
+    toast._t = setTimeout(() => t.classList.add('hidden'), ms || 5000);
+  }
+  const memberById = (id) => members.find((m) => m.user_id === id);
+  const colorOf = (uid) => COLORS[Math.max(0, members.findIndex((m) => m.user_id === uid)) % COLORS.length];
+  function avatarHtml(m) {
+    return m.avatar_url ? '<img src="' + esc(m.avatar_url) + '" alt="">' : esc(m.name.slice(0, 1).toUpperCase());
+  }
+  function classify(speed) {
+    if (speed == null || speed < 0.7) return 'stop';
+    if (speed < 2.5) return 'walk';
+    if (speed < 6) return 'bike';
+    return 'vehicle';
+  }
+  function liveMode(loc) {
+    if (!loc || !loc.sharing || minsSince(loc.updated_at) > 5) return 'stop';
+    return classify(loc.speed);
+  }
+  function placeOf(uid) {
+    const pr = presence.find((x) => x.user_id === uid && x.inside);
+    const pl = pr && places.find((p) => p.id === pr.place_id);
+    return pl ? { place: pl, since: pr.since } : null;
+  }
+  function statusLine(m) {
+    const loc = locations[m.user_id];
+    if (!loc) return { main: 'Még nem osztott helyet', sub: '' };
+    if (!loc.sharing) return { main: 'Megosztás kikapcsolva', sub: 'Utoljára ' + ago(loc.updated_at) };
+    const at = placeOf(m.user_id);
+    const md = liveMode(loc);
+    if (md !== 'stop') {
+      return { main: (md === 'walk' ? 'Gyalog megy' : md === 'vehicle' ? 'Járművel utazik' : 'Úton') + ' · ' + Math.round((loc.speed || 0) * 3.6) + ' km/h', sub: 'Frissítve ' + ago(loc.updated_at) };
+    }
+    if (at) return { main: at.place.name, sub: hm(at.since) + ' óta · ' + ago(loc.updated_at) + ' frissült' };
+    return { main: 'Egy helyen', sub: 'Frissítve ' + ago(loc.updated_at) + (loc.accuracy ? ' · ±' + Math.round(loc.accuracy) + ' m' : '') };
   }
 
   async function ensureSignedIn() {
@@ -80,16 +101,15 @@
     if (error) throw error;
     return s.user.id;
   }
-
   async function start() {
     try {
       const uid = await ensureSignedIn();
-      const { data, error } = await sb.from('members').select('user_id, family_id, name, role').eq('user_id', uid).maybeSingle();
+      const { data, error } = await sb.from('members').select('*').eq('user_id', uid).maybeSingle();
       if (error) throw error;
       me = data;
       if (me) showMain(); else showOnboard();
     } catch (e) {
-      document.body.innerHTML = '<p style="padding:40px;text-align:center">Nem sikerült kapcsolódni. Ellenőrizd az internetet, és nyisd meg újra.</p>';
+      document.body.innerHTML = '<p style="padding:40px;text-align:center;color:#fff">Nem sikerült kapcsolódni. Ellenőrizd az internetet, és nyisd meg újra.</p>';
     }
   }
 
@@ -117,9 +137,9 @@
     $('btnGo').disabled = true;
     let res;
     if (mode === 'create') {
-      const family = $('family').value.trim();
-      if (!family) { $('btnGo').disabled = false; return alert('Add meg a család nevét.'); }
-      res = await sb.rpc('create_family', { family_name: family, my_name: name });
+      const fam = $('family').value.trim();
+      if (!fam) { $('btnGo').disabled = false; return alert('Add meg a család nevét.'); }
+      res = await sb.rpc('create_family', { family_name: fam, my_name: name });
     } else {
       const code = $('code').value.trim().toUpperCase();
       if (code.length < 6) { $('btnGo').disabled = false; return alert('A kód 6 karakter.'); }
@@ -131,29 +151,21 @@
   };
 
   // ---------- map ----------
-  const STYLE_2D = 'https://tiles.openfreemap.org/styles/liberty';
-  const STYLE_SAT = {
-    version: 8,
-    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-    sources: {
-      sat: {
-        type: 'raster', tileSize: 256, maxzoom: 19,
-        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-        attribution: 'Esri World Imagery',
+  const STYLES = {
+    dark: 'https://tiles.openfreemap.org/styles/fiord',
+    light: 'https://tiles.openfreemap.org/styles/liberty',
+    sat: {
+      version: 8,
+      glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+      sources: {
+        sat: { type: 'raster', tileSize: 256, maxzoom: 19, attribution: 'Esri World Imagery',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'] },
       },
+      layers: [{ id: 'sat', type: 'raster', source: 'sat' }],
     },
-    layers: [{ id: 'sat', type: 'raster', source: 'sat' }],
   };
-
   function initMap() {
-    map = new maplibregl.Map({
-      container: 'map',
-      style: STYLE_2D,
-      center: [19.0402, 47.4979],
-      zoom: 7,
-      attributionControl: { compact: true },
-      maxPitch: 70,
-    });
+    map = new maplibregl.Map({ container: 'map', style: STYLES[view], center: [19.0402, 47.4979], zoom: 7, maxPitch: 70, attributionControl: { compact: true } });
     map.on('style.load', addOverlays);
     map.on('click', (e) => {
       if (!picking) return;
@@ -162,29 +174,26 @@
       createPlace(e.lngLat.lat, e.lngLat.lng);
     });
   }
-
   function addOverlays() {
-    // 3D buildings for the 3D view (OpenFreeMap vector data)
-    if (view === '3d' && map.getSource('openmaptiles') && !map.getLayer('bld3d')) {
+    if (threeD && map.getSource('openmaptiles') && !map.getLayer('bld3d')) {
       map.addLayer({
         id: 'bld3d', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
         paint: {
-          'fill-extrusion-color': '#d8d3cb',
+          'fill-extrusion-color': view === 'dark' ? '#4A5B70' : '#D8D3CB',
           'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-          'fill-extrusion-opacity': 0.85,
+          'fill-extrusion-opacity': 0.9,
         },
       });
     }
     const empty = { type: 'FeatureCollection', features: [] };
     for (const id of ['places', 'accuracy', 'route']) if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: empty });
     if (!map.getLayer('places-fill')) {
-      map.addLayer({ id: 'places-fill', type: 'fill', source: 'places', paint: { 'fill-color': '#8E44AD', 'fill-opacity': 0.12 } });
-      map.addLayer({ id: 'places-line', type: 'line', source: 'places', paint: { 'line-color': '#8E44AD', 'line-width': 2, 'line-dasharray': [2, 2] } });
-      map.addLayer({ id: 'acc-fill', type: 'fill', source: 'accuracy', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.15 } });
-      map.addLayer({ id: 'route-line', type: 'line', source: 'route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.85 } });
+      map.addLayer({ id: 'places-fill', type: 'fill', source: 'places', paint: { 'fill-color': '#2EC4A0', 'fill-opacity': 0.15 } });
+      map.addLayer({ id: 'places-line', type: 'line', source: 'places', paint: { 'line-color': '#2EC4A0', 'line-width': 2, 'line-dasharray': [2, 2] } });
+      map.addLayer({ id: 'acc-fill', type: 'fill', source: 'accuracy', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.18 } });
+      map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.9 } });
       map.addLayer({ id: 'route-stops', type: 'circle', source: 'route', filter: ['==', ['get', 'kind'], 'stop'],
         paint: { 'circle-radius': 7, 'circle-color': '#fff', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 } });
     }
@@ -192,50 +201,69 @@
     drawAccuracy();
     if (routeGeo) map.getSource('route').setData(routeGeo);
   }
-
-  function setView(v) {
-    view = v;
-    document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-    const wantSat = v === 'sat';
-    const isSat = map.getStyle() && map.getStyle().sources && map.getStyle().sources.sat;
-    if (wantSat !== !!isSat) map.setStyle(wantSat ? STYLE_SAT : STYLE_2D);
-    else addOverlays();
-    if (v === '3d') map.easeTo({ pitch: 60, bearing: -20, zoom: Math.max(map.getZoom(), 16), duration: 800 });
-    else map.easeTo({ pitch: 0, bearing: 0, duration: 800 });
-    if (v !== '3d' && map.getLayer('bld3d')) map.removeLayer('bld3d');
+  function renderLayersMenu() {
+    document.querySelectorAll('#layers button').forEach((b) => b.classList.toggle('on', b.dataset.view === '3d' ? threeD : b.dataset.view === view));
+    $('btn3d').textContent = '3D épületek: ' + (threeD ? 'be' : 'ki');
   }
-  document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+  function setView(v) {
+    if (v === '3d') {
+      threeD = !threeD;
+      if (threeD) { addOverlays(); map.easeTo({ pitch: 60, bearing: -20, zoom: Math.max(map.getZoom(), 16.5), duration: 800 }); }
+      else { if (map.getLayer('bld3d')) map.removeLayer('bld3d'); map.easeTo({ pitch: 0, bearing: 0, duration: 800 }); }
+    } else if (v !== view) {
+      view = v;
+      map.setStyle(STYLES[v]);
+      $('layers').classList.add('hidden');
+    }
+    renderLayersMenu();
+  }
+  document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+  $('layersBtn').onclick = () => { $('layers').classList.toggle('hidden'); renderLayersMenu(); };
   $('locate').onclick = () => fitAll(true);
+  $('addPlaceFab').onclick = () => { setTab('places'); setExpanded(false); startPicking(); };
 
   function fitAll(force) {
     const pts = members.map((m) => locations[m.user_id]).filter((l) => l && l.sharing).map((l) => [l.longitude, l.latitude]);
-    if (!pts.length) return;
-    if (!force && fitted) return;
+    if (!pts.length || (!force && fitted)) return;
     fitted = true;
-    if (pts.length === 1) map.easeTo({ center: pts[0], zoom: 16 });
+    const pad = { top: 120, bottom: sheetHeight() + 40, left: 60, right: 80 };
+    if (pts.length === 1) map.easeTo({ center: pts[0], zoom: 16, padding: pad });
     else {
       const b = new maplibregl.LngLatBounds(pts[0], pts[0]);
       pts.forEach((p) => b.extend(p));
-      map.fitBounds(b, { padding: 70, maxZoom: 16 });
+      map.fitBounds(b, { padding: pad, maxZoom: 16.5 });
     }
   }
 
-  // Smoothly glides a marker to its new position.
-  function animateMarker(entry, to) {
-    const from = entry.pos.slice();
-    const t0 = performance.now();
-    const dur = Math.min(2500, Math.max(600, dist([from[1], from[0]], [to[1], to[0]]) * 8));
-    cancelAnimationFrame(entry.raf);
-    const step = (t) => {
-      const k = Math.min(1, (t - t0) / dur);
-      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      entry.pos = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e];
-      entry.marker.setLngLat(entry.pos);
-      if (k < 1) entry.raf = requestAnimationFrame(step);
-    };
-    entry.raf = requestAnimationFrame(step);
+  function badgeSvg(md) {
+    if (md === 'walk') {
+      return '<svg width="18" height="18" viewBox="0 0 24 24"><g fill="#34C77B">' +
+        '<g class="f1"><ellipse cx="8.5" cy="9" rx="3" ry="4.6"/><circle cx="8.5" cy="16" r="1.8"/></g>' +
+        '<g class="f2"><ellipse cx="15.5" cy="12" rx="3" ry="4.6"/><circle cx="15.5" cy="19" r="1.8"/></g></g></svg>';
+    }
+    if (md === 'vehicle' || md === 'bike') {
+      const c = md === 'bike' ? '#E67E22' : '#4C8DFF';
+      return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="' + c + '" stroke-width="2" stroke-linecap="round">' +
+        '<g class="speedlines"><path d="M1 9h3M0 13h4"/></g>' +
+        '<g class="bus"><rect x="6" y="5" width="15" height="12" rx="3" fill="' + c + '" stroke="none"/>' +
+        '<rect x="8" y="7.5" width="11" height="4" rx="1" fill="#fff" stroke="none"/>' +
+        '<circle cx="10" cy="19" r="1.8" fill="#1C2B24" stroke="none"/><circle cx="17" cy="19" r="1.8" fill="#1C2B24" stroke="none"/></g></svg>';
+    }
+    return '';
   }
 
+  function animateMarker(entry, to) {
+    const from = entry.pos.slice(), t0 = performance.now();
+    const dur = Math.min(2500, Math.max(600, dist([from[1], from[0]], [to[1], to[0]]) * 8));
+    cancelAnimationFrame(entry.raf);
+    const stepFn = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      entry.pos = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e];
+      entry.marker.setLngLat(entry.pos);
+      if (k < 1) entry.raf = requestAnimationFrame(stepFn);
+    };
+    entry.raf = requestAnimationFrame(stepFn);
+  }
   function drawMarkers() {
     const seen = {};
     members.forEach((m) => {
@@ -246,65 +274,95 @@
       let entry = markers[m.user_id];
       if (!entry) {
         const el = document.createElement('div');
-        el.className = 'pin';
-        el.onclick = (ev) => { ev.stopPropagation(); focusMember(m.user_id); };
-        const marker = new maplibregl.Marker({ element: el }).setLngLat(to).addTo(map);
-        entry = markers[m.user_id] = { marker, el, pos: to, raf: 0 };
+        el.className = 'pinwrap';
+        el.onclick = (ev) => { ev.stopPropagation(); openDetail(m.user_id); };
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(to).addTo(map);
+        entry = markers[m.user_id] = { marker, el, pos: to, raf: 0, key: '' };
       } else if (entry.pos[0] !== to[0] || entry.pos[1] !== to[1]) {
         animateMarker(entry, to);
       }
-      entry.el.style.background = colorOf(m.user_id);
-      entry.el.textContent = m.name.slice(0, 1).toUpperCase();
+      const md = liveMode(loc);
+      const at = md === 'stop' ? placeOf(m.user_id) : null;
+      const bubble = at ? 'itt van ' + duration(at.since) : '';
+      const key = [m.avatar_url, m.name, md, bubble, colorOf(m.user_id)].join('|');
+      if (entry.key !== key) {
+        entry.key = key;
+        entry.el.innerHTML =
+          (bubble ? '<div class="bubble">' + esc(bubble) + '</div>' : '') +
+          '<div class="pin" style="background:' + colorOf(m.user_id) + '"><span>' + avatarHtml(m) + '</span></div>' +
+          (md !== 'stop' ? '<div class="badge">' + badgeSvg(md) + '</div>' : '');
+      }
     });
-    Object.keys(markers).forEach((id) => {
-      if (!seen[id]) { markers[id].marker.remove(); delete markers[id]; }
-    });
+    Object.keys(markers).forEach((id) => { if (!seen[id]) { markers[id].marker.remove(); delete markers[id]; } });
   }
-
   function drawAccuracy() {
     if (!map || !map.getSource('accuracy')) return;
-    const features = members
-      .map((m) => ({ m, l: locations[m.user_id] }))
-      .filter((x) => x.l && x.l.sharing && x.l.accuracy)
-      .map((x) => ({
-        type: 'Feature',
-        properties: { color: colorOf(x.m.user_id) },
+    map.getSource('accuracy').setData({
+      type: 'FeatureCollection',
+      features: members.map((m) => ({ m, l: locations[m.user_id] })).filter((x) => x.l && x.l.sharing && x.l.accuracy).map((x) => ({
+        type: 'Feature', properties: { color: colorOf(x.m.user_id) },
         geometry: { type: 'Polygon', coordinates: [circle(x.l.latitude, x.l.longitude, Math.max(5, x.l.accuracy))] },
-      }));
-    map.getSource('accuracy').setData({ type: 'FeatureCollection', features });
+      })),
+    });
   }
-
   function drawPlaces() {
     if (!map || !map.getSource('places')) return;
     map.getSource('places').setData({
       type: 'FeatureCollection',
-      features: places.map((p) => ({
-        type: 'Feature', properties: { name: p.name },
-        geometry: { type: 'Polygon', coordinates: [circle(p.latitude, p.longitude, p.radius)] },
-      })),
+      features: places.map((p) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [circle(p.latitude, p.longitude, p.radius)] } })),
     });
   }
-
   function focusMember(uid) {
     const l = locations[uid];
     if (!l || !l.sharing) return;
-    map.easeTo({ center: [l.longitude, l.latitude], zoom: Math.max(map.getZoom(), 16) });
+    map.easeTo({ center: [l.longitude, l.latitude], zoom: Math.max(map.getZoom(), 16.5), padding: { top: 100, bottom: sheetHeight(), left: 0, right: 0 } });
   }
+
+  // ---------- sheet ----------
+  function sheetHeight() { return expanded ? Math.round(window.innerHeight * 0.72) : Math.round(Math.min(330, window.innerHeight * 0.4)); }
+  function setExpanded(v) {
+    expanded = v;
+    const h = sheetHeight();
+    $('sheet').style.setProperty('--sh', h + 'px');
+    $('fabs').style.bottom = (h + 14) + 'px';
+    $('layers').style.bottom = (h + 14) + 'px';
+  }
+  $('handle').onclick = () => setExpanded(!expanded);
+  window.addEventListener('resize', () => setExpanded(expanded));
+  let touchY = null;
+  $('handle').addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+  $('handle').addEventListener('touchend', (e) => {
+    if (touchY == null) return;
+    const dy = e.changedTouches[0].clientY - touchY;
+    if (Math.abs(dy) > 30) setExpanded(dy < 0);
+    touchY = null;
+  });
+  function setTab(t) {
+    tab = t;
+    detailId = null;
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
+    ['family', 'route', 'places', 'detail'].forEach((x) => $('tab-' + x).classList.toggle('hidden', x !== t));
+    if (t === 'route') loadRoute(); else clearRoute();
+    if (t === 'places') updatePushUi();
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  $('settingsBtn').onclick = () => { setTab('family'); setExpanded(true); };
+  $('fname').onclick = () => fitAll(true);
 
   // ---------- data ----------
   function showMain() {
     $('onboard').classList.add('hidden');
     $('main').classList.remove('hidden');
     const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-    $('installHint').classList.toggle('hidden', !!standalone);
+    $('installHint').classList.toggle('hidden', !!standalone || DEMO);
     if (!map) initMap();
+    setExpanded(false);
     load();
     subscribe();
   }
-
   async function load() {
     const [m, l, f, p, pr] = await Promise.all([
-      sb.from('members').select('user_id, family_id, name, role').order('created_at'),
+      sb.from('members').select('*').order('created_at'),
       sb.from('locations').select('*'),
       sb.from('families').select('name, code').single(),
       sb.from('places').select('*').order('created_at'),
@@ -312,140 +370,223 @@
     ]);
     if (m.data) {
       members = m.data;
-      if (!members.find((x) => x.user_id === me.user_id)) { me = null; return showOnboard(); }
+      const mine = memberById(me.user_id);
+      if (!mine) { me = null; return showOnboard(); }
+      me = mine;
     }
     if (l.data) { locations = {}; l.data.forEach((x) => (locations[x.user_id] = x)); }
     if (p.data) places = p.data;
     if (pr.data) presence = pr.data;
-    if (f.data) {
-      $('fname').textContent = f.data.name;
-      const inv = $('invite');
-      inv.textContent = 'Meghívás · ' + f.data.code;
-      inv.classList.remove('hidden');
-      inv.onclick = () => share(f.data.name, f.data.code);
-    }
+    if (f.data) { family = f.data; $('fname').textContent = f.data.name; }
     renderAll();
   }
-
   function subscribe() {
     if (channel) sb.removeChannel(channel);
     channel = sb.channel('family-' + me.family_id)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'locations' }, (p) => {
         if (!p.new || !p.new.user_id) return;
         locations[p.new.user_id] = p.new;
-        drawMarkers();
-        drawAccuracy();
-        renderMembers();
+        drawMarkers(); drawAccuracy(); renderRail(); renderMembers();
+        if (detailId === p.new.user_id && !$('tab-detail').contains(document.activeElement)) renderDetail();
         if (tab === 'route' && $('routeWho').value === p.new.user_id && $('routeDay').value === '0') loadRoute();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, load)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'place_events' }, (p) => {
-        const ev = p.new;
-        const who = members.find((x) => x.user_id === ev.user_id);
-        const pl = places.find((x) => x.id === ev.place_id);
+        const ev = p.new, who = memberById(ev.user_id), pl = places.find((x) => x.id === ev.place_id);
         if (who && pl) toast(ev.kind === 'arrive' ? who.name + ' megérkezett: ' + pl.name : who.name + ' elindult innen: ' + pl.name);
-        sb.from('place_presence').select('*').eq('inside', true).then((r) => { if (r.data) { presence = r.data; renderMembers(); } });
+        sb.from('place_presence').select('*').eq('inside', true).then((r) => { if (r.data) { presence = r.data; renderAll(); } });
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_alerts' }, (p) => {
+        const a = p.new, who = memberById(a.user_id);
+        if (!who || a.user_id === me.user_id) return;
+        if (a.kind === 'sos') showSos(who);
+        else if (a.kind === 'noshow') toast(who.name + ' nem érkezett meg időben: ' + a.message, 10000);
+        else toast(who.name + ': ' + a.message);
+        load();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, (p) => {
+        const msg = p.new, who = memberById(msg.from_user);
+        if (msg.to_user === me.user_id && who) toast(who.name + ': ' + msg.body, 8000);
       })
       .subscribe();
   }
-
-  function colorOf(uid) {
-    const i = members.findIndex((m) => m.user_id === uid);
-    return COLORS[(i < 0 ? 0 : i) % COLORS.length];
+  function showSos(who) {
+    $('sos').innerHTML = '<b>SOS – ' + esc(who.name) + ' segítséget kér!</b>A térkép a helyzetére ugrott.<button id="sosOk">Láttam</button>';
+    $('sos').classList.remove('hidden');
+    $('sosOk').onclick = () => $('sos').classList.add('hidden');
+    focusMember(who.user_id);
+    openDetail(who.user_id);
   }
 
   function renderAll() {
-    drawMarkers();
-    drawAccuracy();
-    drawPlaces();
-    fitAll(false);
-    renderMembers();
-    renderPlaces();
-    renderRouteWho();
+    drawMarkers(); drawAccuracy(); drawPlaces(); fitAll(false);
+    renderRail(); renderMembers(); renderPlaces(); renderRouteWho();
+    if (detailId) renderDetail();
   }
-
-  function placeNameOf(uid) {
-    const pr = presence.find((x) => x.user_id === uid);
-    const pl = pr && places.find((p) => p.id === pr.place_id);
-    return pl ? pl.name : null;
+  function renderRail() {
+    $('rail').innerHTML = members.map((m) => '<button data-id="' + m.user_id + '" aria-label="' + esc(m.name) + '" style="background:' + colorOf(m.user_id) + '">' + avatarHtml(m) + '</button>').join('');
   }
-
-  function speedText(l) {
-    if (l.speed == null) return '';
-    const kmh = l.speed * 3.6;
-    if (kmh < 2.5) return '';
-    return ' · ' + Math.round(kmh) + ' km/h';
-  }
+  $('rail').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) { focusMember(b.dataset.id); openDetail(b.dataset.id); } };
 
   function renderMembers() {
     $('list').innerHTML = members.map((m) => {
-      const loc = locations[m.user_id];
-      const at = placeNameOf(m.user_id);
-      let status = 'Még nem osztott helyet';
-      if (loc && !loc.sharing) status = 'Megosztás kikapcsolva';
-      else if (loc) {
-        status = (at ? 'Itt van: ' + esc(at) + ' · ' : '') + timeAgo(loc.updated_at) + speedText(loc) +
-          (loc.accuracy ? ' · ±' + Math.round(loc.accuracy) + ' m' : '');
-      }
-      const isMe = m.user_id === me.user_id;
+      const st = statusLine(m);
+      const rel = m.relation || (m.role === 'parent' ? 'Szülő' : 'Gyerek');
       return '<div class="member" data-id="' + m.user_id + '">' +
-        '<div class="dot" style="background:' + colorOf(m.user_id) + '">' + esc(m.name.slice(0, 1).toUpperCase()) + '</div>' +
-        '<div style="flex:1"><div class="mname">' + esc(m.name) + (isMe ? ' (te)' : '') + '</div>' +
-        '<div class="muted">' + (m.role === 'parent' ? 'Szülő' : 'Gyerek') + ' · ' + status + '</div></div>' +
-        (me.role === 'parent' && !isMe ? '<button class="link small" data-remove="' + m.user_id + '">✕</button>' : '') +
-        '</div>';
+        '<div class="dot" style="background:' + colorOf(m.user_id) + '">' + avatarHtml(m) + '</div>' +
+        '<div style="flex:1"><div class="mname">' + esc(m.name) + (m.user_id === me.user_id ? ' (te)' : '') + (rel !== m.name ? ' <span class="muted">· ' + esc(rel) + '</span>' : '') + '</div>' +
+        '<div class="mstat">' + esc(st.main) + '</div>' +
+        '<div class="muted">' + esc(m.status_text ? '„' + m.status_text + '” · ' + ago(m.status_at) : st.sub) + '</div></div></div>';
     }).join('');
   }
+  $('list').onclick = (e) => { const row = e.target.closest('.member'); if (row) { focusMember(row.dataset.id); openDetail(row.dataset.id); } };
 
-  $('list').onclick = async (e) => {
-    const rm = e.target.closest('[data-remove]');
-    if (rm) {
-      const m = members.find((x) => x.user_id === rm.dataset.remove);
-      if (m && confirm('Biztosan eltávolítod ' + m.name + ' tagot a családból?')) {
-        await sb.from('members').delete().eq('user_id', m.user_id);
-        load();
+  // ---------- member detail ----------
+  function openDetail(uid) {
+    detailId = uid;
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.remove('on'));
+    ['family', 'route', 'places'].forEach((x) => $('tab-' + x).classList.add('hidden'));
+    $('tab-detail').classList.remove('hidden');
+    clearRoute();
+    setExpanded(true);
+    renderDetail();
+  }
+  function renderDetail() {
+    const m = memberById(detailId);
+    if (!m) return setTab('family');
+    const loc = locations[m.user_id];
+    const st = statusLine(m);
+    const isMe = m.user_id === me.user_id;
+    const online = loc && minsSince(loc.updated_at) < 10 && loc.sharing;
+    const parent = me.role === 'parent';
+    let h = '<div class="det"><button class="small" id="detBack">‹ Vissza</button>' +
+      '<div class="row"><h2>' + esc(m.name) + (online ? ' <span class="online" title="Elérhető"></span>' : '') + '</h2>' +
+      (loc && loc.battery != null ? '<span class="bat">🔋 ' + loc.battery + '%</span>' : '') + '</div>' +
+      '<div class="muted">' + esc(m.relation || (m.role === 'parent' ? 'Szülő' : 'Gyerek')) + '</div>' +
+      '<div class="card"><div class="mstat" style="font-size:20px">' + esc(st.main) + '</div><div class="muted">' + esc(st.sub) + '</div>' +
+      (m.status_text ? '<div style="margin-top:8px;font-weight:600">„' + esc(m.status_text) + '” <span class="muted">· ' + ago(m.status_at) + '</span></div>' : '') + '</div>';
+
+    if (!isMe) {
+      h += '<div class="chipRow">' + QUICK_TO_CHILD.map((q) => '<button class="chip" data-msg="' + esc(q) + '">' + esc(q) + '</button>').join('') + '</div>';
+      h += '<div class="actions">' +
+        (m.phone ? '<a href="tel:' + esc(m.phone) + '">Hívás</a><a href="sms:' + esc(m.phone) + '">SMS</a>' : '<span class="muted" style="flex:1;text-align:center">Telefonszámot a saját appjában adhat meg.</span>') +
+        '</div>';
+      h += '<div class="card"><div class="row"><b>Hely-értesítések</b><button class="switch' + (m.notify_places ? ' on' : '') + '" id="detNotify" aria-label="Hely-értesítések"' + (parent ? '' : ' disabled') + '><span></span></button></div>' +
+        '<div class="muted">Érkezéskor és induláskor értesítést kapsz a bekapcsolt helyekről.</div></div>';
+      if (parent && places.length) {
+        h += '<div class="card"><b>Értesíts, ha nem ér oda időre</b>' +
+          '<div class="row" style="margin-top:8px"><select id="nsPlace">' + places.map((p) => '<option value="' + p.id + '">' + esc(p.name) + '</option>').join('') + '</select>' +
+          '<input id="nsTime" type="time" value="' + defaultTime() + '"></div>' +
+          '<button class="btn sec" id="nsSave" style="margin-top:10px;padding:12px">Figyelés indítása</button></div>';
       }
-      return;
+      if (parent) {
+        h += '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
+          RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
+      }
+    } else {
+      h += '<div class="card"><b>Állapotom</b><div class="chipRow">' + MY_STATUSES.map((q) => '<button class="chip" data-status="' + esc(q) + '">' + esc(q) + '</button>').join('') +
+        '<button class="chip" data-status="">Törlés</button></div></div>' +
+        '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
+        '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
+        RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
+      if (family) h += '<div class="actions"><button id="detInvite">Új családtag meghívása</button></div>';
     }
-    const row = e.target.closest('.member');
-    if (row) focusMember(row.dataset.id);
-  };
+    h += '</div>';
+    $('tab-detail').innerHTML = h;
 
-  // ---------- tabs ----------
-  document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => {
-    tab = b.dataset.tab;
-    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-    ['family', 'route', 'places'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== tab));
-    if (tab === 'route') loadRoute();
-    else clearRoute();
-    if (tab === 'places') updatePushUi();
-  }));
+    $('detBack').onclick = () => { setTab('family'); setExpanded(false); };
+    $('tab-detail').querySelectorAll('[data-msg]').forEach((b) => (b.onclick = async () => {
+      const { error } = await sb.rpc('send_message', { to_member: m.user_id, msg: b.dataset.msg });
+      toast(error ? 'Nem sikerült elküldeni.' : 'Elküldve: ' + b.dataset.msg);
+    }));
+    $('tab-detail').querySelectorAll('[data-status]').forEach((b) => (b.onclick = async () => {
+      const v = b.dataset.status;
+      await sb.rpc('set_my_profile', v ? { new_status: v } : { clear_status: true });
+      toast(v ? 'Állapot: ' + v : 'Állapot törölve');
+      load();
+    }));
+    if ($('detNotify')) $('detNotify').onclick = async () => {
+      await sb.rpc('set_member_notify', { target: m.user_id, enabled: !m.notify_places });
+      m.notify_places = !m.notify_places;
+      renderDetail();
+    };
+    if ($('nsSave')) $('nsSave').onclick = async () => {
+      const [hh, mm] = $('nsTime').value.split(':').map(Number);
+      const due = new Date(); due.setHours(hh, mm, 0, 0);
+      if (due < new Date()) due.setDate(due.getDate() + 1);
+      const { error } = await sb.from('arrival_watches').insert({ user_id: m.user_id, place_id: $('nsPlace').value, due_at: due.toISOString() });
+      toast(error ? 'Nem sikerült menteni.' : 'Rendben, ' + hm(due) + '-kor szólok, ha nem ért oda.');
+    };
+    if ($('relSel')) $('relSel').onchange = async () => { await sb.rpc('set_relation', { target: m.user_id, rel: $('relSel').value }); load(); };
+    if ($('photoBtn')) $('photoBtn').onclick = () => $('photoInput').click();
+    if ($('phoneBtn')) $('phoneBtn').onclick = async () => {
+      const v = prompt('Telefonszámod (a család hívhat róla):', me.phone || '');
+      if (v == null) return;
+      await sb.rpc('set_my_phone', { new_phone: v });
+      load();
+    };
+    if ($('detInvite')) $('detInvite').onclick = () => share(family.name, family.code);
+  }
+  function defaultTime() {
+    const d = new Date(Date.now() + 60 * 60000);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(Math.floor(d.getMinutes() / 5) * 5).padStart(2, '0');
+  }
+
+  $('photoInput').onchange = async () => {
+    const file = $('photoInput').files[0];
+    $('photoInput').value = '';
+    if (!file) return;
+    try {
+      const blob = await resizeImage(file, 320);
+      let url;
+      if (DEMO) url = URL.createObjectURL(blob);
+      else {
+        const path = me.user_id + '.jpg';
+        const { error } = await sb.storage.from('avatars').upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
+        if (error) throw error;
+        url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
+      }
+      await sb.rpc('set_my_profile', { new_avatar_url: url });
+      toast('Profilkép frissítve');
+      load();
+    } catch (e) {
+      alert('Nem sikerült feltölteni a képet.');
+    }
+  };
+  function resizeImage(file, size) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = c.height = size;
+        const s = Math.min(img.width, img.height);
+        c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+        c.toBlob((b) => (b ? resolve(b) : reject()), 'image/jpeg', 0.85);
+      };
+      img.onerror = reject;
+      img.src = URL.createObjectURL(file);
+    });
+  }
 
   // ---------- route / timeline ----------
   let routeGeo = null;
-
   function renderRouteWho() {
-    const sel = $('routeWho');
-    const cur = sel.value;
-    const opts = members.filter((m) => m.user_id !== me.user_id || locations[m.user_id]);
-    sel.innerHTML = opts.map((m) => '<option value="' + m.user_id + '">' + esc(m.name) + '</option>').join('');
-    const child = opts.find((m) => m.role === 'child');
-    sel.value = cur && opts.find((m) => m.user_id === cur) ? cur : child ? child.user_id : opts[0] ? opts[0].user_id : '';
+    const sel = $('routeWho'), cur = sel.value;
+    sel.innerHTML = members.map((m) => '<option value="' + m.user_id + '">' + esc(m.name) + '</option>').join('');
+    const child = members.find((m) => m.role === 'child');
+    sel.value = cur && memberById(cur) ? cur : child ? child.user_id : members[0] ? members[0].user_id : '';
   }
   $('routeWho').onchange = loadRoute;
   $('routeDay').onchange = loadRoute;
-
   function clearRoute() {
     routeGeo = null;
     if (map && map.getSource('route')) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
   }
-
   async function loadRoute() {
     const uid = $('routeWho').value;
     if (!uid) return;
-    const daysAgo = Number($('routeDay').value);
-    const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - daysAgo);
+    const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - Number($('routeDay').value));
     const to = new Date(from); to.setDate(to.getDate() + 1);
     let rows = [];
     for (let page = 0; page < 10; page++) {
@@ -456,96 +597,65 @@
       rows = rows.concat(data);
       if (data.length < 1000) break;
     }
+    if (DEMO && uid !== 'kid') rows = [];
     const segs = analyse(rows);
     renderTimeline(segs);
-    drawRoute(segs, uid);
+    drawRoute(segs);
   }
-
-  function classify(speed) {
-    if (speed < 0.7) return 'stop';
-    if (speed < 2.5) return 'walk';      // < 9 km/h
-    if (speed < 6) return 'bike';        // < 22 km/h
-    return 'vehicle';
-  }
-
-  // Splits the day's points into stays and journeys, and guesses how each journey was made.
   function analyse(rows) {
-    const pts = rows
-      .filter((r) => !r.accuracy || r.accuracy <= 80)
+    const pts = rows.filter((r) => !r.accuracy || r.accuracy <= 80)
       .map((r) => ({ lat: r.latitude, lng: r.longitude, t: new Date(r.recorded_at).getTime(), s: r.speed }));
     if (!pts.length) return [];
-    for (let i = 0; i < pts.length; i++) {
-      if (pts[i].s == null && i > 0) {
-        const dt = (pts[i].t - pts[i - 1].t) / 1000;
-        pts[i].s = dt > 0 ? dist([pts[i - 1].lat, pts[i - 1].lng], [pts[i].lat, pts[i].lng]) / dt : 0;
-      }
-      if (pts[i].s == null) pts[i].s = 0;
-    }
-    // smooth speed with a 5-point median
-    const sm = pts.map((p, i) => {
-      const w = pts.slice(Math.max(0, i - 2), i + 3).map((x) => x.s).sort((a, b) => a - b);
-      return w[Math.floor(w.length / 2)];
+    pts.forEach((p, i) => {
+      if (p.s == null && i > 0) { const dt = (p.t - pts[i - 1].t) / 1000; p.s = dt > 0 ? dist([pts[i - 1].lat, pts[i - 1].lng], [p.lat, p.lng]) / dt : 0; }
+      if (p.s == null) p.s = 0;
     });
-    let segs = [];
+    const sm = pts.map((p, i) => { const w = pts.slice(Math.max(0, i - 2), i + 3).map((x) => x.s).sort((a, b) => a - b); return w[Math.floor(w.length / 2)]; });
+    const segs = [];
     pts.forEach((p, i) => {
       let k = classify(sm[i]);
-      // a long silence between two nearby points means the phone was resting
       if (i > 0 && p.t - pts[i - 1].t > 10 * 60000 && dist([p.lat, p.lng], [pts[i - 1].lat, pts[i - 1].lng]) < 150) k = 'stop';
       const last = segs[segs.length - 1];
       if (last && last.kind === k) last.pts.push(p);
       else segs.push({ kind: k, pts: last ? [last.pts[last.pts.length - 1], p] : [p] });
     });
-    // fold very short pieces (< 2 min) into the previous one
     const merged = [];
     segs.forEach((s) => {
-      const dur = s.pts[s.pts.length - 1].t - s.pts[0].t;
-      const prev = merged[merged.length - 1];
-      if (prev && (dur < 2 * 60000 || prev.kind === s.kind)) prev.pts = prev.pts.concat(s.pts.slice(1));
-      else merged.push(s);
+      const dur = s.pts[s.pts.length - 1].t - s.pts[0].t, prev = merged[merged.length - 1];
+      if (prev && (dur < 2 * 60000 || prev.kind === s.kind)) prev.pts = prev.pts.concat(s.pts.slice(1)); else merged.push(s);
     });
-    // journeys: dominant mode by time; stays shorter than 4 min become part of the journey
     const out = [];
     merged.forEach((s) => {
-      const dur = s.pts[s.pts.length - 1].t - s.pts[0].t;
-      const prev = out[out.length - 1];
+      const dur = s.pts[s.pts.length - 1].t - s.pts[0].t, prev = out[out.length - 1];
       if (s.kind === 'stop' && dur < 4 * 60000 && prev && prev.kind !== 'stop') { prev.pts = prev.pts.concat(s.pts.slice(1)); return; }
       if (prev && prev.kind === s.kind) { prev.pts = prev.pts.concat(s.pts.slice(1)); return; }
       out.push(s);
     });
     out.forEach((s) => {
-      s.from = new Date(s.pts[0].t);
-      s.to = new Date(s.pts[s.pts.length - 1].t);
-      s.km = 0;
+      s.from = s.pts[0].t; s.to = s.pts[s.pts.length - 1].t; s.km = 0;
       for (let i = 1; i < s.pts.length; i++) s.km += dist([s.pts[i - 1].lat, s.pts[i - 1].lng], [s.pts[i].lat, s.pts[i].lng]) / 1000;
       const c = s.pts[Math.floor(s.pts.length / 2)];
       s.place = places.find((p) => dist([p.latitude, p.longitude], [c.lat, c.lng]) <= p.radius);
     });
     return out;
   }
-
   function renderTimeline(segs) {
     if (!segs.length) { $('timeline').innerHTML = '<p class="muted" style="text-align:center;padding:16px">Erre a napra nincs útvonal.</p>'; return; }
     $('timeline').innerHTML = segs.slice().reverse().map((s) => {
-      const m = MODES[s.kind];
-      const title = s.kind === 'stop' ? (s.place ? 'Itt volt: ' + esc(s.place.name) : 'Egy helyen tartózkodott') : m.label;
+      const md = MODES[s.kind];
+      const title = s.kind === 'stop' ? (s.place ? 'Itt volt: ' + esc(s.place.name) : 'Egy helyen tartózkodott') : md.label;
       const mins = Math.max(1, Math.round((s.to - s.from) / 60000));
       const extra = s.kind === 'stop' ? mins + ' perc' : s.km.toFixed(1).replace('.', ',') + ' km · ' + mins + ' perc';
-      return '<div class="seg"><div class="ico" style="background:' + m.color + '22">' + m.icon + '</div>' +
+      return '<div class="seg"><div class="ico" style="background:' + md.color + '22">' + (s.kind === 'stop' ? '' : badgeSvg(s.kind === 'walk' ? 'walk' : s.kind)) +
+        (s.kind === 'stop' ? '<span style="width:10px;height:10px;border-radius:5px;background:' + md.color + '"></span>' : '') + '</div>' +
         '<div><div class="t">' + title + '</div><div class="muted">' + hm(s.from) + ' – ' + hm(s.to) + ' · ' + extra + '</div></div></div>';
     }).join('');
   }
-
-  function drawRoute(segs, uid) {
-    const features = [];
-    segs.forEach((s) => {
+  function drawRoute(segs) {
+    const features = segs.map((s) => {
       const color = MODES[s.kind].color;
-      if (s.kind === 'stop') {
-        const c = s.pts[Math.floor(s.pts.length / 2)];
-        features.push({ type: 'Feature', properties: { color, kind: 'stop' }, geometry: { type: 'Point', coordinates: [c.lng, c.lat] } });
-      } else {
-        features.push({ type: 'Feature', properties: { color, kind: 'move' },
-          geometry: { type: 'LineString', coordinates: s.pts.map((p) => [p.lng, p.lat]) } });
-      }
+      if (s.kind === 'stop') { const c = s.pts[Math.floor(s.pts.length / 2)]; return { type: 'Feature', properties: { color, kind: 'stop' }, geometry: { type: 'Point', coordinates: [c.lng, c.lat] } }; }
+      return { type: 'Feature', properties: { color, kind: 'move' }, geometry: { type: 'LineString', coordinates: s.pts.map((p) => [p.lng, p.lat]) } };
     });
     routeGeo = { type: 'FeatureCollection', features };
     if (map.getSource('route')) map.getSource('route').setData(routeGeo);
@@ -553,7 +663,7 @@
     if (all.length) {
       const b = new maplibregl.LngLatBounds([all[0].lng, all[0].lat], [all[0].lng, all[0].lat]);
       all.forEach((p) => b.extend([p.lng, p.lat]));
-      map.fitBounds(b, { padding: 60, maxZoom: 16 });
+      map.fitBounds(b, { padding: { top: 120, bottom: sheetHeight() + 30, left: 50, right: 80 }, maxZoom: 16 });
     }
   }
 
@@ -561,26 +671,18 @@
   function renderPlaces() {
     const parent = me.role === 'parent';
     $('addPlace').classList.toggle('hidden', !parent);
-    if (!places.length) {
-      $('placeList').innerHTML = '<p class="muted" style="text-align:center;padding:12px">Még nincs hely. Adj hozzá pl. Otthon, Iskola, Mama.</p>';
-      return;
-    }
+    if (!places.length) { $('placeList').innerHTML = '<p class="muted" style="text-align:center;padding:12px">Még nincs hely. Adj hozzá pl. Otthon, Iskola, Mama.</p>'; return; }
     $('placeList').innerHTML = places.map((p) =>
-      '<div class="place" data-id="' + p.id + '">' +
-        '<div class="row"><div class="pn">' + esc(p.name) + '</div>' +
-        (parent ? '<button class="link small" data-del="' + p.id + '">Törlés</button>' : '') + '</div>' +
-        '<div class="toggles">' +
-          '<label><input type="checkbox" data-f="notify_arrive"' + (p.notify_arrive ? ' checked' : '') + (parent ? '' : ' disabled') + '> Érkezéskor</label>' +
-          '<label><input type="checkbox" data-f="notify_leave"' + (p.notify_leave ? ' checked' : '') + (parent ? '' : ' disabled') + '> Induláskor</label>' +
-          '<select data-f="radius"' + (parent ? '' : ' disabled') + '>' +
-            [75, 100, 150, 250, 500].map((r) => '<option value="' + r + '"' + (p.radius === r ? ' selected' : '') + '>' + r + ' m</option>').join('') +
-          '</select>' +
-        '</div></div>').join('');
+      '<div class="place" data-id="' + p.id + '"><div class="row"><div class="pn">' + esc(p.name) + '</div>' +
+      (parent ? '<button class="small" data-del="' + p.id + '">Törlés</button>' : '') + '</div>' +
+      '<div class="toggles">' +
+      '<label><input type="checkbox" data-f="notify_arrive"' + (p.notify_arrive ? ' checked' : '') + (parent ? '' : ' disabled') + '> Érkezéskor</label>' +
+      '<label><input type="checkbox" data-f="notify_leave"' + (p.notify_leave ? ' checked' : '') + (parent ? '' : ' disabled') + '> Induláskor</label>' +
+      '<select data-f="radius"' + (parent ? '' : ' disabled') + '>' + [75, 100, 150, 250, 500].map((r) => '<option value="' + r + '"' + (p.radius === r ? ' selected' : '') + '>' + r + ' m</option>').join('') + '</select>' +
+      '</div></div>').join('');
   }
-
   $('placeList').onchange = async (e) => {
-    const row = e.target.closest('.place');
-    const f = e.target.dataset.f;
+    const row = e.target.closest('.place'), f = e.target.dataset.f;
     if (!row || !f) return;
     const val = f === 'radius' ? Number(e.target.value) : e.target.checked;
     const { error } = await sb.from('places').update({ [f]: val }).eq('id', row.dataset.id);
@@ -600,10 +702,8 @@
       if (p) map.easeTo({ center: [p.longitude, p.latitude], zoom: 16 });
     }
   };
-  $('addPlace').onclick = () => {
-    picking = true;
-    $('pickHint').classList.remove('hidden');
-  };
+  function startPicking() { picking = true; $('pickHint').classList.remove('hidden'); }
+  $('addPlace').onclick = () => { setExpanded(false); startPicking(); };
   async function createPlace(lat, lng) {
     const name = (prompt('Mi legyen a hely neve? (pl. Otthon, Iskola, Mama)') || '').trim();
     if (!name) return;
@@ -614,33 +714,25 @@
 
   // ---------- push notifications ----------
   function b64ToBytes(b64) {
-    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
-    const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    const raw = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
     return Uint8Array.from(raw, (c) => c.charCodeAt(0));
   }
   async function updatePushUi() {
     const btn = $('pushBtn'), info = $('pushInfo');
-    const supported = 'PushManager' in window && 'Notification' in window && cfg.vapidPublicKey && !cfg.vapidPublicKey.startsWith('IDE_');
-    if (!supported) {
+    const ok = !DEMO && 'PushManager' in window && 'Notification' in window && cfg.vapidPublicKey && !cfg.vapidPublicKey.startsWith('IDE_');
+    if (!ok) {
       btn.classList.add('hidden');
-      info.textContent = window.navigator.standalone === false || !('PushManager' in window)
-        ? 'Értesítésekhez előbb tedd a főképernyőre (Safari → Megosztás → Főképernyőhöz adás), és onnan nyisd meg.'
-        : '';
+      info.textContent = DEMO ? '' : 'Értesítésekhez előbb tedd a főképernyőre (Safari → Megosztás → Főképernyőhöz adás), és onnan nyisd meg.';
       return;
     }
     const reg = swReg || (await navigator.serviceWorker.ready);
     const sub = await reg.pushManager.getSubscription();
     btn.classList.remove('hidden');
     btn.textContent = sub ? 'Értesítések kikapcsolása ezen a telefonon' : 'Értesítések bekapcsolása ezen a telefonon';
-    info.textContent = sub ? 'Ez a telefon értesítést kap a bekapcsolt helyekről.' : '';
+    info.textContent = sub ? 'Ez a telefon értesítést kap: érkezés, indulás, SOS, üzenetek.' : '';
     btn.onclick = async () => {
-      if (sub) {
-        await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
-        await sub.unsubscribe();
-        return updatePushUi();
-      }
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') { alert('Az értesítések engedélyezése szükséges.'); return; }
+      if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); return updatePushUi(); }
+      if ((await Notification.requestPermission()) !== 'granted') return alert('Az értesítések engedélyezése szükséges.');
       const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.vapidPublicKey) });
       const j = s.toJSON();
       const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
@@ -655,7 +747,7 @@
     if (navigator.share) navigator.share({ text }).catch(() => {});
     else prompt('Másold ki és küldd el:', text);
   }
-
+  $('invite').onclick = () => family && share(family.name, family.code);
   $('leave').onclick = async () => {
     if (!confirm('Kilépsz a családból?')) return;
     await sb.from('members').delete().eq('user_id', me.user_id);
@@ -663,9 +755,8 @@
     if (channel) sb.removeChannel(channel);
     showOnboard();
   };
-
   document.addEventListener('visibilitychange', () => { if (!document.hidden && me) load(); });
-  setInterval(() => { if (me && !document.hidden) renderMembers(); }, 30000);
+  setInterval(() => { if (me && !document.hidden) { renderMembers(); drawMarkers(); if (detailId) renderDetail(); } }, 30000);
 
   start();
 })();

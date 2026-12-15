@@ -1,17 +1,34 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Constants from 'expo-constants';
-import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  Vibration,
+  View,
+} from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { askIgnoreBatteryOptimization, openXiaomiAutostart } from '../lib/battery';
 import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
+import { checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
+import { pickAndUploadAvatar } from '../lib/profile';
 import { Member, MemberLocation, supabase } from '../lib/supabase';
 import { colors, memberColors, timeAgo } from '../lib/theme';
 
 type Props = { me: Member; onLeft: () => void };
 
-// Android needs a Google Maps key for the map; without it the screen shows the list only.
+// Android needs a Google Maps key for the map; without it the screen shows no map.
 const showMap = Platform.OS === 'ios' || Constants.expoConfig?.extra?.hasAndroidMapsKey === true;
+const QUICK_STATUSES = ['Úton vagyok haza', 'Minden rendben', 'Késni fogok', 'Hívj fel'];
 
 export default function FamilyScreen({ me, onLeft }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -19,13 +36,17 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const [familyName, setFamilyName] = useState('');
   const [code, setCode] = useState('');
   const [sharing, setSharing] = useState(false);
+  const [lastMessage, setLastMessage] = useState<{ from: string; body: string } | null>(null);
+  const [phone, setPhone] = useState(me.phone ?? '');
   const [, tick] = useState(0);
   const mapRef = useRef<MapView>(null);
   const fitted = useRef(false);
 
+  const myself = members.find((m) => m.user_id === me.user_id) ?? me;
+
   const load = useCallback(async () => {
     const [m, l, f] = await Promise.all([
-      supabase.from('members').select('user_id, family_id, name, role').order('created_at'),
+      supabase.from('members').select('*').order('created_at'),
       supabase.from('locations').select('*'),
       supabase.from('families').select('name, code').single(),
     ]);
@@ -41,9 +62,18 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     }
   }, []);
 
+  const showMessages = useCallback(
+    (msgs: FamilyMessage[], all: Member[]) => {
+      const last = msgs[msgs.length - 1];
+      if (last) setLastMessage({ from: all.find((x) => x.user_id === last.from_user)?.name ?? 'Család', body: last.body });
+    },
+    [],
+  );
+
   useEffect(() => {
     load();
     isSharing().then(setSharing);
+    setupNotifications().catch(() => {});
     const channel = supabase
       .channel(`family-${me.family_id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'locations' }, (payload) => {
@@ -51,8 +81,10 @@ export default function FamilyScreen({ me, onLeft }: Props) {
         if (row?.user_id) setLocations((prev) => ({ ...prev, [row.user_id]: row }));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => load())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, () => {
+        checkIncomingMessages().then((msgs) => supabase.from('members').select('*').then((r) => showMessages(msgs, (r.data as Member[]) ?? [])));
+      })
       .subscribe();
-    // Fallback refresh + keeps the "x minutes ago" labels fresh.
     const timer = setInterval(() => {
       load();
       tick((n) => n + 1);
@@ -61,7 +93,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       clearInterval(timer);
       supabase.removeChannel(channel);
     };
-  }, [load, me.family_id]);
+  }, [load, me.family_id, showMessages]);
 
   const colorOf = useMemo(() => {
     const map: Record<string, string> = {};
@@ -72,18 +104,10 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const visible = members.filter((m) => locations[m.user_id]?.sharing);
 
   useEffect(() => {
-    if (fitted.current || visible.length === 0) return;
+    if (!showMap || fitted.current || visible.length === 0) return;
     fitted.current = true;
-    const coords = visible.map((m) => ({
-      latitude: locations[m.user_id].latitude,
-      longitude: locations[m.user_id].longitude,
-    }));
-    setTimeout(() => {
-      mapRef.current?.fitToCoordinates(coords, {
-        edgePadding: { top: 80, right: 80, bottom: 80, left: 80 },
-        animated: true,
-      });
-    }, 300);
+    const coords = visible.map((m) => ({ latitude: locations[m.user_id].latitude, longitude: locations[m.user_id].longitude }));
+    setTimeout(() => mapRef.current?.fitToCoordinates(coords, { edgePadding: { top: 80, right: 80, bottom: 80, left: 80 }, animated: true }), 300);
   }, [visible, locations]);
 
   async function toggleSharing(value: boolean) {
@@ -116,34 +140,33 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     }
   }
 
-  function focusOn(userId: string) {
-    const loc = locations[userId];
-    if (!loc?.sharing) return;
-    mapRef.current?.animateToRegion(
-      { latitude: loc.latitude, longitude: loc.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 },
-      500,
-    );
+  async function setStatus(text: string | null) {
+    const { error } = await supabase.rpc('set_my_profile', text ? { new_status: text } : { clear_status: true });
+    if (error) Alert.alert('Hiba', 'Nem sikerült elküldeni.');
+    load();
+  }
+
+  async function sendSos() {
+    Vibration.vibrate(400);
+    const { error } = await supabase.rpc('send_sos');
+    Alert.alert(error ? 'Hiba' : 'SOS elküldve', error ? 'Nem sikerült elküldeni. Hívd fel a szüleidet!' : 'A családod értesítést kapott, és látja, hol vagy.');
+  }
+
+  async function changePhoto() {
+    try {
+      if (await pickAndUploadAvatar(me.user_id)) load();
+    } catch {
+      Alert.alert('Hiba', 'Nem sikerült feltölteni a képet.');
+    }
+  }
+
+  async function savePhone() {
+    await supabase.rpc('set_my_phone', { new_phone: phone });
+    load();
   }
 
   function inviteOthers() {
-    Share.share({
-      message: `Csatlakozz a "${familyName}" családhoz a Családi GPS appban! Meghívókód: ${code}`,
-    });
-  }
-
-  function removeMember(m: Member) {
-    if (me.role !== 'parent' || m.user_id === me.user_id) return;
-    Alert.alert('Eltávolítás', `Biztosan eltávolítod ${m.name} tagot a családból?`, [
-      { text: 'Mégse', style: 'cancel' },
-      {
-        text: 'Eltávolítás',
-        style: 'destructive',
-        onPress: async () => {
-          await supabase.from('members').delete().eq('user_id', m.user_id);
-          load();
-        },
-      },
-    ]);
+    Share.share({ message: `Csatlakozz a "${familyName}" családhoz a Családi GPS appban! Meghívókód: ${code}` });
   }
 
   function leave() {
@@ -161,137 +184,164 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     ]);
   }
 
+  const Avatar = ({ m, size }: { m: Member; size: number }) =>
+    m.avatar_url ? (
+      <Image source={{ uri: m.avatar_url }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+    ) : (
+      <View style={[styles.dot, { width: size, height: size, borderRadius: size / 2, backgroundColor: colorOf[m.user_id] ?? colors.primary }]}>
+        <Text style={[styles.dotText, { fontSize: size * 0.42 }]}>{m.name.slice(0, 1).toUpperCase()}</Text>
+      </View>
+    );
+
   return (
     <View style={styles.flex}>
       {showMap ? (
-      <MapView
-        ref={mapRef}
-        style={styles.flex}
-        showsUserLocation={sharing}
-        initialRegion={{ latitude: 47.4979, longitude: 19.0402, latitudeDelta: 3, longitudeDelta: 3 }}
-      >
-        {visible.map((m) => {
-          const loc = locations[m.user_id];
-          return (
-            <Marker
-              key={m.user_id}
-              coordinate={{ latitude: loc.latitude, longitude: loc.longitude }}
-              title={m.name}
-              description={`Frissítve: ${timeAgo(loc.updated_at)}`}
-              pinColor={colorOf[m.user_id]}
-            />
-          );
-        })}
-      </MapView>
-      ) : (
-        <SafeAreaView edges={['top']} style={styles.noMap}>
-          <Text style={styles.noMapIcon}>📍</Text>
-          <Text style={styles.noMapText}>{sharing ? 'A helyzeted meg van osztva a családdal.' : 'A helymegosztás ki van kapcsolva.'}</Text>
-        </SafeAreaView>
-      )}
+        <MapView ref={mapRef} style={styles.mapSmall} showsUserLocation={sharing}
+          initialRegion={{ latitude: 47.4979, longitude: 19.0402, latitudeDelta: 3, longitudeDelta: 3 }}>
+          {visible.map((m) => (
+            <Marker key={m.user_id} coordinate={{ latitude: locations[m.user_id].latitude, longitude: locations[m.user_id].longitude }}
+              title={m.name} description={`Frissítve: ${timeAgo(locations[m.user_id].updated_at)}`} pinColor={colorOf[m.user_id]} />
+          ))}
+        </MapView>
+      ) : null}
 
-      <SafeAreaView edges={['bottom']} style={styles.sheet}>
-        <View style={styles.headerRow}>
-          <Text style={styles.family}>{familyName}</Text>
-          {me.role === 'parent' && code ? (
-            <Pressable onPress={inviteOthers} style={styles.invite}>
-              <Text style={styles.inviteText}>Meghívás · {code}</Text>
+      <SafeAreaView edges={showMap ? ['bottom'] : ['top', 'bottom']} style={styles.flex}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.headerRow}>
+            <Pressable onPress={changePhoto} accessibilityLabel="Profilkép módosítása">
+              <Avatar m={myself} size={56} />
+              <Text style={styles.photoHint}>Kép</Text>
             </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.shareRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.shareTitle}>Helyzetem megosztása</Text>
-            <Text style={styles.muted}>{sharing ? 'A családod látja, hol vagy.' : 'Most senki nem látja a helyzeted.'}</Text>
-          </View>
-          <Switch value={sharing} onValueChange={toggleSharing} trackColor={{ true: colors.primary }} />
-        </View>
-
-        {Platform.OS === 'android' && sharing ? (
-          <View style={styles.batteryRow}>
-            <Text style={styles.muted}>Ha a megosztás magától leáll:</Text>
-            <View style={styles.batteryButtons}>
-              <Pressable onPress={askIgnoreBatteryOptimization} style={styles.smallBtn}>
-                <Text style={styles.smallBtnText}>Akkumulátor</Text>
-              </Pressable>
-              <Pressable onPress={openXiaomiAutostart} style={styles.smallBtn}>
-                <Text style={styles.smallBtnText}>Automatikus indítás</Text>
-              </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.family}>{familyName}</Text>
+              <Text style={styles.muted}>
+                {myself.name} · {myself.relation ?? (myself.role === 'parent' ? 'Szülő' : 'Gyerek')}
+              </Text>
             </View>
           </View>
-        ) : null}
 
-        <ScrollView style={{ maxHeight: 220 }}>
+          {lastMessage ? (
+            <Pressable onPress={() => setLastMessage(null)} style={styles.message}>
+              <Text style={styles.messageFrom}>{lastMessage.from} üzent:</Text>
+              <Text style={styles.messageBody}>{lastMessage.body}</Text>
+            </Pressable>
+          ) : null}
+
+          <View style={styles.card}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>Helyzetem megosztása</Text>
+              <Text style={styles.muted}>{sharing ? 'A családod látja, hol vagy.' : 'Most senki nem látja a helyzeted.'}</Text>
+            </View>
+            <Switch value={sharing} onValueChange={toggleSharing} trackColor={{ true: colors.primary }} />
+          </View>
+
+          <Text style={styles.section}>Gyors üzenet a családnak</Text>
+          <View style={styles.chips}>
+            {QUICK_STATUSES.map((s) => (
+              <Pressable key={s} onPress={() => setStatus(s)} style={[styles.chip, myself.status_text === s && styles.chipOn]}>
+                <Text style={[styles.chipText, myself.status_text === s && { color: '#fff' }]}>{s}</Text>
+              </Pressable>
+            ))}
+            {myself.status_text ? (
+              <Pressable onPress={() => setStatus(null)} style={styles.chip}>
+                <Text style={styles.chipText}>Törlés</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <Pressable onLongPress={sendSos} delayLongPress={1500} style={({ pressed }) => [styles.sos, pressed && { opacity: 0.85 }]}
+            accessibilityLabel="SOS: tartsd nyomva">
+            <Text style={styles.sosText}>SOS</Text>
+            <Text style={styles.sosHint}>Tartsd nyomva, ha bajban vagy</Text>
+          </Pressable>
+
+          {Platform.OS === 'android' && sharing ? (
+            <>
+              <Text style={styles.muted}>Ha a megosztás magától leáll:</Text>
+              <View style={styles.batteryButtons}>
+                <Pressable onPress={askIgnoreBatteryOptimization} style={styles.smallBtn}>
+                  <Text style={styles.smallBtnText}>Akkumulátor</Text>
+                </Pressable>
+                <Pressable onPress={openXiaomiAutostart} style={styles.smallBtn}>
+                  <Text style={styles.smallBtnText}>Automatikus indítás</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : null}
+
+          <Text style={styles.section}>Család</Text>
           {members.map((m) => {
             const loc = locations[m.user_id];
             const status = !loc ? 'Még nem osztott helyet' : loc.sharing ? timeAgo(loc.updated_at) : 'Megosztás kikapcsolva';
             return (
-              <Pressable key={m.user_id} onPress={() => focusOn(m.user_id)} onLongPress={() => removeMember(m)} style={styles.member}>
-                <View style={[styles.dot, { backgroundColor: colorOf[m.user_id] }]}>
-                  <Text style={styles.dotText}>{m.name.slice(0, 1).toUpperCase()}</Text>
-                </View>
+              <View key={m.user_id} style={styles.member}>
+                <Avatar m={m} size={44} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.memberName}>
                     {m.name}
                     {m.user_id === me.user_id ? ' (te)' : ''}
                   </Text>
                   <Text style={styles.muted}>
-                    {m.role === 'parent' ? 'Szülő' : 'Gyerek'} · {status}
+                    {m.relation ?? (m.role === 'parent' ? 'Szülő' : 'Gyerek')} · {m.status_text ? `„${m.status_text}”` : status}
                   </Text>
                 </View>
-              </Pressable>
+                {m.phone && m.user_id !== me.user_id ? (
+                  <Pressable onPress={() => Linking.openURL(`tel:${m.phone}`)} style={styles.call}>
+                    <Text style={styles.smallBtnText}>Hívás</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             );
           })}
-        </ScrollView>
 
-        <Pressable onPress={leave} style={styles.leave}>
-          <Text style={styles.leaveText}>Kilépés a családból</Text>
-        </Pressable>
+          <Text style={styles.section}>Telefonszámom</Text>
+          <View style={styles.phoneRow}>
+            <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} onEndEditing={savePhone} />
+          </View>
+
+          <View style={styles.batteryButtons}>
+            <Pressable onPress={inviteOthers} style={styles.smallBtn}>
+              <Text style={styles.smallBtnText}>Meghívás · {code}</Text>
+            </Pressable>
+            <Pressable onPress={leave} style={[styles.smallBtn, { backgroundColor: '#FBEAEA' }]}>
+              <Text style={[styles.smallBtnText, { color: colors.danger }]}>Kilépés</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryLight, padding: 24 },
-  noMapIcon: { fontSize: 64 },
-  noMapText: { fontSize: 17, color: colors.text, textAlign: 'center', marginTop: 12 },
-  batteryRow: { marginBottom: 8 },
-  batteryButtons: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  smallBtn: { flex: 1, backgroundColor: colors.primaryLight, borderRadius: 10, paddingVertical: 8, alignItems: 'center' },
-  smallBtnText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
-  sheet: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    marginTop: -20,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  family: { fontSize: 20, fontWeight: '800', color: colors.text, flexShrink: 1 },
-  invite: { backgroundColor: colors.primaryLight, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
-  inviteText: { color: colors.primary, fontWeight: '700' },
-  shareRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.bg,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
-  },
-  shareTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  flex: { flex: 1, backgroundColor: colors.bg },
+  mapSmall: { height: 260 },
+  content: { padding: 20, gap: 12 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  photoHint: { fontSize: 11, color: colors.muted, textAlign: 'center', marginTop: 2 },
+  family: { fontSize: 22, fontWeight: '800', color: colors.text },
   muted: { color: colors.muted, fontSize: 13, marginTop: 2 },
-  member: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 12 },
-  dot: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  dotText: { color: '#fff', fontWeight: '800', fontSize: 17 },
+  message: { backgroundColor: '#FFF4E0', borderRadius: 14, padding: 14 },
+  messageFrom: { fontSize: 13, color: '#8A5A00', fontWeight: '600' },
+  messageBody: { fontSize: 20, fontWeight: '800', color: colors.text, marginTop: 2 },
+  card: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderRadius: 16, padding: 16 },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: colors.text },
+  section: { fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  chipText: { fontSize: 15, fontWeight: '600', color: colors.text },
+  sos: { backgroundColor: colors.danger, borderRadius: 18, paddingVertical: 18, alignItems: 'center' },
+  sosText: { color: '#fff', fontSize: 26, fontWeight: '900', letterSpacing: 2 },
+  sosHint: { color: '#FFE3E0', fontSize: 13, marginTop: 2 },
+  batteryButtons: { flexDirection: 'row', gap: 8 },
+  smallBtn: { flex: 1, backgroundColor: colors.primaryLight, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  smallBtnText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
+  member: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
   memberName: { fontSize: 16, fontWeight: '600', color: colors.text },
-  leave: { alignItems: 'center', paddingVertical: 12 },
-  leaveText: { color: colors.danger, fontSize: 14 },
+  dot: { alignItems: 'center', justifyContent: 'center' },
+  dotText: { color: '#fff', fontWeight: '800' },
+  call: { backgroundColor: colors.primaryLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  phoneRow: { flexDirection: 'row' },
+  input: { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 16, color: colors.text },
 });

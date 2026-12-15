@@ -1,6 +1,17 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { markSharingStopped, saveMyLocation } from './supabase';
+import { Fix, markSharingStopped, saveMyLocation } from './supabase';
+
+function toFix(l: Location.LocationObject): Fix {
+  return {
+    latitude: l.coords.latitude,
+    longitude: l.coords.longitude,
+    accuracy: l.coords.accuracy ?? null,
+    speed: l.coords.speed ?? null,
+    heading: l.coords.heading ?? null,
+    timestamp: l.timestamp,
+  };
+}
 
 export const LOCATION_TASK = 'family-location-sharing';
 
@@ -9,9 +20,9 @@ type TaskData = { locations?: Location.LocationObject[] };
 // Must be defined at module scope so it also runs when the app is in the background.
 TaskManager.defineTask<TaskData>(LOCATION_TASK, async ({ data, error }) => {
   if (error || !data?.locations?.length) return;
-  const last = data.locations[data.locations.length - 1];
   try {
-    await saveMyLocation(last.coords.latitude, last.coords.longitude, last.coords.accuracy ?? null);
+    // Every point is saved, so the route history has no gaps.
+    for (const l of data.locations) await saveMyLocation(toFix(l));
   } catch {
     // Network is down: the next update will try again.
   }
@@ -27,24 +38,26 @@ export async function startSharing(): Promise<StartResult> {
 
   // Send one position right away so the family sees it immediately.
   try {
-    const now = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    await saveMyLocation(now.coords.latitude, now.coords.longitude, now.coords.accuracy ?? null);
+    const now = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+    await saveMyLocation(toFix(now));
   } catch {
     // ignore, background updates will follow
   }
 
   await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-    accuracy: Location.Accuracy.Balanced,
-    distanceInterval: 50, // meters
-    timeInterval: 60_000, // Android: at most once a minute
-    deferredUpdatesInterval: 60_000,
+    // GPS-level precision; a new point every ~15 m or 15 s while moving.
+    accuracy: Location.Accuracy.Highest,
+    distanceInterval: 15, // meters
+    timeInterval: 15_000, // Android
+    deferredUpdatesInterval: 15_000,
     pausesUpdatesAutomatically: false,
-    activityType: Location.ActivityType.Other,
+    activityType: Location.ActivityType.OtherNavigation,
     showsBackgroundLocationIndicator: true, // iOS: blue indicator, the child sees it
     foregroundService: {
       // Android: permanent notification, the child sees it
-      notificationTitle: 'Helymegosztás bekapcsolva',
-      notificationBody: 'A családod látja, hol vagy.',
+      // Android requires this notification while sharing; it is silent and cannot be removed.
+      notificationTitle: 'Családi GPS',
+      notificationBody: 'Helymegosztás bekapcsolva',
       notificationColor: '#2E7D5B',
     },
   });

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Családi GPS</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Családi GPS">
+<meta name="theme-color" content="#2E7D5B">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+  :root { --p:#2E7D5B; --pl:#E3F2EA; --bg:#F7F9F8; --t:#1C2B24; --m:#6B7C74; --d:#C0392B; --b:#DDE5E1; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--t);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; }
+  .hidden { display:none !important; }
+  #onboard { padding: calc(env(safe-area-inset-top) + 48px) 24px 24px; max-width:480px; margin:0 auto; }
+  .logo { font-size:56px; text-align:center; }
+  h1 { font-size:30px; text-align:center; margin:8px 0 4px; }
+  .sub { color:var(--m); text-align:center; margin-bottom:28px; }
+  label { display:block; font-weight:600; font-size:14px; margin:16px 0 6px; }
+  input { width:100%; padding:14px; font-size:17px; border:1px solid var(--b); border-radius:12px; background:#fff; color:var(--t); }
+  #code { text-align:center; letter-spacing:6px; font-size:22px; font-weight:700; text-transform:uppercase; }
+  button { width:100%; padding:16px; margin-top:20px; border:0; border-radius:14px; font-size:17px; font-weight:700;
+    background:var(--p); color:#fff; }
+  button.sec { background:var(--pl); color:var(--p); }
+  button.link { background:none; color:var(--m); font-weight:400; font-size:15px; }
+  #main { position:fixed; inset:0; display:flex; flex-direction:column; }
+  #map { flex:1; }
+  #views { position:absolute; top:calc(env(safe-area-inset-top) + 12px); right:12px; z-index:10; display:flex;
+    background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.2); overflow:hidden; }
+  #views button { width:auto; margin:0; padding:9px 12px; border-radius:0; font-size:14px; background:#fff; color:var(--t); }
+  #views button.on { background:var(--p); color:#fff; }
+  #locate { position:absolute; top:calc(env(safe-area-inset-top) + 12px); left:12px; z-index:10; width:auto; margin:0;
+    padding:9px 12px; font-size:14px; border-radius:12px; background:#fff; color:var(--t); box-shadow:0 2px 8px rgba(0,0,0,.2); }
+  #sheet { background:#fff; border-radius:20px 20px 0 0; margin-top:-20px; z-index:500; position:relative;
+    padding:16px 20px calc(env(safe-area-inset-bottom) + 8px); box-shadow:0 -4px 16px rgba(0,0,0,.08); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  #fname { font-size:20px; font-weight:800; margin:0; }
+  #invite { width:auto; margin:0; padding:6px 12px; border-radius:20px; font-size:14px; background:var(--pl); color:var(--p); }
+  #list { max-height:34vh; overflow-y:auto; margin-top:8px; }
+  .member { display:flex; align-items:center; gap:12px; padding:10px 0; }
+  .dot { width:40px; height:40px; border-radius:20px; color:#fff; font-weight:800; font-size:17px;
+    display:flex; align-items:center; justify-content:center; flex:none; }
+  .mname { font-weight:600; font-size:16px; }
+  .muted { color:var(--m); font-size:13px; margin-top:2px; }
+  .pin { width:34px; height:34px; border-radius:17px; border:3px solid #fff; color:#fff; font-weight:800;
+    display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.35); }
+  #leave { color:var(--d); font-size:14px; margin-top:4px; padding:10px; }
+  #tabs { display:flex; background:var(--bg); border-radius:12px; padding:3px; margin:10px 0 4px; }
+  #tabs button { margin:0; padding:8px; font-size:14px; border-radius:10px; background:none; color:var(--m); }
+  #tabs button.on { background:#fff; color:var(--t); box-shadow:0 1px 3px rgba(0,0,0,.1); }
+  .tab { max-height:38vh; overflow-y:auto; }
+  select { flex:1; padding:10px; font-size:15px; border:1px solid var(--b); border-radius:10px; background:#fff; color:var(--t); margin-top:8px; }
+  .seg { display:flex; gap:12px; padding:9px 0; border-bottom:1px solid var(--bg); }
+  .seg .ico { width:32px; height:32px; border-radius:16px; display:flex; align-items:center; justify-content:center; flex:none; font-size:16px; }
+  .seg .t { font-weight:600; font-size:15px; }
+  .place { padding:10px 0; border-bottom:1px solid var(--bg); }
+  .place .pn { font-weight:600; font-size:16px; }
+  .toggles { display:flex; gap:14px; margin-top:6px; font-size:14px; align-items:center; flex-wrap:wrap; }
+  .toggles label { display:flex; align-items:center; gap:6px; margin:0; font-weight:400; }
+  .toggles input { width:auto; }
+  .toggles select { flex:none; margin:0; padding:4px 6px; font-size:14px; }
+  .small { width:auto !important; margin:0 !important; padding:4px 8px !important; font-size:14px !important; }
+  #pickHint, #toast { position:absolute; left:12px; right:12px; top:calc(env(safe-area-inset-top) + 60px); z-index:20;
+    background:var(--t); color:#fff; padding:12px 14px; border-radius:12px; font-size:15px; text-align:center; }
+  #toast { background:var(--p); }
+  .pin { transition: none; }
+  #installHint { background:var(--pl); color:var(--p); border-radius:12px; padding:10px 12px; font-size:14px; margin-top:8px; }
+</style>
+</head>
+<body>
+<div id="onboard" class="hidden">
+  <div class="logo">📍</div>
+  <h1>Családi GPS</h1>
+  <div class="sub">Lássátok egymást a térképen. Reklámok nélkül.</div>
+  <div id="choose">
+    <button id="btnCreate">Új családot hozok létre</button>
+    <button id="btnJoin" class="sec">Van meghívókódom</button>
+  </div>
+  <div id="form" class="hidden">
+    <label for="myname">A neved</label>
+    <input id="myname" maxlength="40" placeholder="pl. Anya">
+    <div id="createFields">
+      <label for="family">A család neve</label>
+      <input id="family" maxlength="40" placeholder="pl. Kovács család">
+    </div>
+    <div id="joinFields">
+      <label for="code">Meghívókód</label>
+      <input id="code" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
+    </div>
+    <button id="btnGo">Tovább</button>
+    <button id="btnBack" class="link">Vissza</button>
+  </div>
+</div>
+
+<div id="main" class="hidden">
+  <div id="map"></div>
+  <div id="views">
+    <button data-view="2d" class="on">2D</button>
+    <button data-view="3d">3D</button>
+    <button data-view="sat">Műhold</button>
+  </div>
+  <button id="locate">Mindenki</button>
+  <div id="pickHint" class="hidden">Koppints a térképen az új hely közepére</div>
+  <div id="toast" class="hidden"></div>
+  <div id="sheet">
+    <div class="row">
+      <h2 id="fname"></h2>
+      <button id="invite" class="hidden"></button>
+    </div>
+    <div id="installHint" class="hidden">Tipp: Safari → Megosztás gomb → „Főképernyőhöz adás”, és appként nyílik meg.</div>
+    <div id="tabs">
+      <button data-tab="family" class="on">Család</button>
+      <button data-tab="route">Útvonal</button>
+      <button data-tab="places">Helyek</button>
+    </div>
+    <div id="tab-family" class="tab">
+      <div id="list"></div>
+      <button id="leave" class="link">Kilépés a családból</button>
+    </div>
+    <div id="tab-route" class="tab hidden">
+      <div class="row" style="gap:8px">
+        <select id="routeWho"></select>
+        <select id="routeDay">
+          <option value="0">Ma</option>
+          <option value="1">Tegnap</option>
+          <option value="2">Tegnapelőtt</option>
+        </select>
+      </div>
+      <div id="timeline"></div>
+    </div>
+    <div id="tab-places" class="tab hidden">
+      <div id="placeList"></div>
+      <button id="addPlace" class="sec">+ Új hely</button>
+      <button id="pushBtn" class="sec hidden">Értesítések bekapcsolása ezen a telefonon</button>
+      <div id="pushInfo" class="muted" style="text-align:center;margin-top:8px"></div>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

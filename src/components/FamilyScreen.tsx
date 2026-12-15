@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
+import Constants from 'expo-constants';
+import { Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { askIgnoreBatteryOptimization, openXiaomiAutostart } from '../lib/battery';
 import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
 import { Member, MemberLocation, supabase } from '../lib/supabase';
 import { colors, memberColors, timeAgo } from '../lib/theme';
 
 type Props = { me: Member; onLeft: () => void };
+
+// Android needs a Google Maps key for the map; without it the screen shows the list only.
+const showMap = Platform.OS === 'ios' || Constants.expoConfig?.extra?.hasAndroidMapsKey === true;
 
 export default function FamilyScreen({ me, onLeft }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -90,6 +95,13 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     const result = await startSharing();
     if (result === 'ok') {
       setSharing(true);
+      if (Platform.OS === 'android') {
+        Alert.alert(
+          'Akkumulátor-beállítás',
+          'Hogy a telefon ne állítsa le a megosztást, engedélyezd a következő ablakban, hogy az app korlátozás nélkül fusson.',
+          [{ text: 'Rendben', onPress: () => askIgnoreBatteryOptimization() }],
+        );
+      }
     } else {
       Alert.alert(
         'Engedély szükséges',
@@ -151,6 +163,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
   return (
     <View style={styles.flex}>
+      {showMap ? (
       <MapView
         ref={mapRef}
         style={styles.flex}
@@ -170,6 +183,12 @@ export default function FamilyScreen({ me, onLeft }: Props) {
           );
         })}
       </MapView>
+      ) : (
+        <SafeAreaView edges={['top']} style={styles.noMap}>
+          <Text style={styles.noMapIcon}>📍</Text>
+          <Text style={styles.noMapText}>{sharing ? 'A helyzeted meg van osztva a családdal.' : 'A helymegosztás ki van kapcsolva.'}</Text>
+        </SafeAreaView>
+      )}
 
       <SafeAreaView edges={['bottom']} style={styles.sheet}>
         <View style={styles.headerRow}>
@@ -188,6 +207,20 @@ export default function FamilyScreen({ me, onLeft }: Props) {
           </View>
           <Switch value={sharing} onValueChange={toggleSharing} trackColor={{ true: colors.primary }} />
         </View>
+
+        {Platform.OS === 'android' && sharing ? (
+          <View style={styles.batteryRow}>
+            <Text style={styles.muted}>Ha a megosztás magától leáll:</Text>
+            <View style={styles.batteryButtons}>
+              <Pressable onPress={askIgnoreBatteryOptimization} style={styles.smallBtn}>
+                <Text style={styles.smallBtnText}>Akkumulátor</Text>
+              </Pressable>
+              <Pressable onPress={openXiaomiAutostart} style={styles.smallBtn}>
+                <Text style={styles.smallBtnText}>Automatikus indítás</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         <ScrollView style={{ maxHeight: 220 }}>
           {members.map((m) => {
@@ -222,6 +255,13 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryLight, padding: 24 },
+  noMapIcon: { fontSize: 64 },
+  noMapText: { fontSize: 17, color: colors.text, textAlign: 'center', marginTop: 12 },
+  batteryRow: { marginBottom: 8 },
+  batteryButtons: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  smallBtn: { flex: 1, backgroundColor: colors.primaryLight, borderRadius: 10, paddingVertical: 8, alignItems: 'center' },
+  smallBtnText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
   sheet: {
     backgroundColor: colors.card,
     borderTopLeftRadius: 20,

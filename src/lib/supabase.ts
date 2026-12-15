@@ -30,6 +30,8 @@ export type MemberLocation = {
   latitude: number;
   longitude: number;
   accuracy: number | null;
+  speed: number | null;
+  heading: number | null;
   sharing: boolean;
   updated_at: string;
 };
@@ -43,22 +45,28 @@ export async function ensureSignedIn(): Promise<string> {
   return signed.user.id;
 }
 
-export async function saveMyLocation(
-  latitude: number,
-  longitude: number,
-  accuracy: number | null,
-  sharing = true,
-) {
+export type Fix = {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  speed: number | null; // m/s
+  heading: number | null;
+  timestamp: number;
+};
+
+export async function saveMyLocation(fix: Fix) {
   const { data } = await supabase.auth.getSession();
   const userId = data.session?.user.id;
   if (!userId) return;
   await supabase.from('locations').upsert({
     user_id: userId,
-    latitude,
-    longitude,
-    accuracy,
-    sharing,
-    updated_at: new Date().toISOString(),
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+    accuracy: fix.accuracy,
+    speed: fix.speed != null && fix.speed >= 0 ? fix.speed : null,
+    heading: fix.heading != null && fix.heading >= 0 ? fix.heading : null,
+    sharing: true,
+    updated_at: new Date(fix.timestamp).toISOString(),
   });
 }
 

@@ -75,7 +75,7 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
           {mode !== 'choose' && (
             <>
               <Text style={styles.label}>A neved</Text>
-              <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="pl. Anya vagy Peti" maxLength={40} />
+              <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="pl. Anya" maxLength={40} />
             </>
           )}
 

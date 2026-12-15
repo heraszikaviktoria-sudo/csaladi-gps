@@ -214,7 +214,8 @@
       else { if (map.getLayer('bld3d')) map.removeLayer('bld3d'); map.easeTo({ pitch: 0, bearing: 0, duration: 800 }); }
     } else if (v !== view) {
       view = v;
-      map.setStyle(STYLES[v]);
+      // full reload: diffing between the light and dark styles can leave the old one on screen
+      map.setStyle(STYLES[v], { diff: false });
       $('layers').classList.add('hidden');
     }
     renderLayersMenu();

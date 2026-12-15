@@ -1,5 +1,5 @@
 // Keeps the app shell available and shows push notifications.
-const CACHE = 'csaladi-gps-v4';
+const CACHE = 'csaladi-gps-v5';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.json', 'icon-180.png',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/supabase.js'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); });

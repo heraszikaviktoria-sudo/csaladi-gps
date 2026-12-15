@@ -1,0 +1,62 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'app.json', 'app.config.js', 'package.json', 'package-lock.json', 'assets/**', '.github/workflows/android.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: zulu, java-version: 17 }
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Supabase adatok
+        run: ./scripts/supabase-env.sh
+
+      - name: Függőségek
+        run: npm ci
+
+      - name: Natív projekt
+        run: |
+          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\nEXPO_PUBLIC_SUPABASE_KEY=%s\n' "$SUPABASE_URL" "$SUPABASE_KEY" > .env
+          npx expo prebuild --platform android --no-install
+
+      - name: APK építése
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Aláírás
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > release.jks
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release.apk aligned.apk
+          "$BT/apksigner" sign --ks release.jks --ks-pass "pass:${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
+            --ks-key-alias csaladigps --out csaladi-gps.apk aligned.apk
+          "$BT/apksigner" verify csaladi-gps.apk
+
+      - name: Közzététel (Releases → latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete app --yes --cleanup-tag || true
+          gh release create app csaladi-gps.apk --title "Családi GPS – Android" \
+            --notes "Letöltés: csaladi-gps.apk ($(date -u +%Y-%m-%d))" --latest

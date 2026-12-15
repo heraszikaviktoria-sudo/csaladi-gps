@@ -1,6 +1,7 @@
 // Supabase Edge Function: sends a push notification to the parents' phones
 // when someone arrives at or leaves a saved place.
-// Triggered by a Database Webhook on INSERT into public.place_events.
+// Called by a database trigger with the new event's id; the event itself is read
+// from the database, so a forged request can only repeat a real event.
 import webpush from 'npm:web-push@3';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -17,8 +18,12 @@ webpush.setVapidDetails(
 
 Deno.serve(async (req) => {
   const body = await req.json().catch(() => null);
-  const ev = body?.record;
-  if (!ev?.place_id) return new Response('ignored');
+  const id = body?.record?.id;
+  if (!id) return new Response('ignored');
+  const { data: ev } = await supabase.from('place_events').select('*').eq('id', id).single();
+  if (!ev) return new Response('ignored');
+  // only fresh events
+  if (Date.now() - new Date(ev.created_at).getTime() > 10 * 60_000) return new Response('old');
 
   const { data: place } = await supabase.from('places').select('*').eq('id', ev.place_id).single();
   if (!place) return new Response('no place');

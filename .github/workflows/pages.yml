@@ -6,7 +6,7 @@ on:
     types: [completed]
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'tests/**', '.github/workflows/pages.yml']
 
 permissions:
   contents: read
@@ -28,6 +28,14 @@ jobs:
       SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
     steps:
       - uses: actions/checkout@v4
+      # Clicks through every button and map view; a failing check stops the deploy.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Felület-teszt
+        run: |
+          npm i --no-save --no-package-lock playwright@1.57.0 --prefix /tmp/pw
+          NODE_PATH=/tmp/pw/node_modules npx --prefix /tmp/pw playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node tests/ui-test.js
       - uses: supabase/setup-cli@v1
         if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
         with: { version: latest }

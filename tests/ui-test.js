@@ -1,0 +1,117 @@
+// Clicks through every button and map view of the parent app in demo mode.
+// Map tiles are replaced with small fake styles, so it runs without internet.
+// Usage: node tests/ui-test.js   (serves web/ itself on a free port)
+const http = require('http'), fs = require('fs'), path = require('path');
+const { chromium } = require('playwright');
+const root = path.join(__dirname, '..', 'web');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const f = path.join(root, decodeURIComponent(req.url.split('?')[0].split('#')[0]).replace(/^\/$/, '/index.html'));
+  if (!f.startsWith(root) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+const fakeStyle = (name, color) => JSON.stringify({
+  version: 8, name,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sprite: 'https://tiles.openfreemap.org/sprites/' + name,
+  sources: { openmaptiles: { type: 'vector', tiles: ['https://tiles.openfreemap.org/t/{z}/{x}/{y}.pbf'], maxzoom: 14 } },
+  layers: [{ id: 'bg-' + name, type: 'background', paint: { 'background-color': color } }],
+});
+
+let failures = 0;
+const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) failures++; };
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const base = 'http://localhost:' + server.address().port + '/';
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|AJAXError|404/.test(m.text())) errors.push(m.text()); });
+  await page.route(/^https?:\/\/(?!localhost)/, (route) => {
+    const u = route.request().url();
+    if (u.endsWith('/styles/dark')) return route.fulfill({ contentType: 'application/json', body: fakeStyle('dark', '#111111') });
+    if (u.endsWith('/styles/liberty')) return route.fulfill({ contentType: 'application/json', body: fakeStyle('liberty', '#eeeeee') });
+    return route.fulfill({ status: 404, body: '' });
+  });
+
+  await page.goto(base + '#demo');
+  await page.waitForFunction(() => window.__map && window.__map.isStyleLoaded());
+  const styleName = () => page.evaluate(() => window.__map.getStyle().name);
+  const hasOverlays = () => page.evaluate(() => ['places-fill', 'acc-fill', 'route-line'].every((id) => !!window.__map.getLayer(id)));
+  const waitStyle = (n) => page.waitForFunction((n) => window.__map.isStyleLoaded() && window.__map.getStyle().name === n, n, { timeout: 5000 }).catch(() => {});
+
+  console.log('Map views');
+  ok((await styleName()) === 'dark', 'starts with the dark street map');
+  for (const v of ['light', 'dark', 'sat', 'dark', 'light', 'sat', 'light', 'light', 'dark']) {
+    await page.click('#layersBtn');
+    await page.click('#layers button[data-view="' + v + '"]');
+    const want = v === 'light' ? 'liberty' : v;
+    await waitStyle(want);
+    ok((await styleName()) === want, 'switch to ' + v + ' → shows ' + want);
+    ok(await hasOverlays(), '  places, accuracy and route layers present');
+    if (await page.isVisible('#layers')) await page.click('#layersBtn');   // tapping the active view keeps the menu open
+    const active = await page.$eval('#layers button.on[data-view]:not([data-view="3d"])', (b) => b.dataset.view).catch(() => null);
+    ok(active === v, '  menu highlights ' + v);
+  }
+
+  console.log('3D buildings');
+  for (const v of ['dark', 'light']) {
+    await page.click('#layersBtn');
+    await page.click('#layers button[data-view="' + v + '"]').catch(() => {});
+    await waitStyle(v === 'light' ? 'liberty' : 'dark');
+    if (!(await page.isVisible('#layers'))) await page.click('#layersBtn');
+    await page.click('#btn3d');
+    ok(await page.evaluate(() => !!window.__map.getLayer('bld3d')), v + ': 3D on adds buildings');
+    await page.click('#btn3d');
+    ok(await page.evaluate(() => !window.__map.getLayer('bld3d')), v + ': 3D off removes buildings');
+    await page.click('#layersBtn');
+  }
+  await page.click('#layersBtn'); await page.click('#btn3d');
+  await page.click('#layers button[data-view="dark"]').catch(() => {});
+  await page.click('#layers button[data-view="light"]').catch(async () => { await page.click('#layersBtn'); await page.click('#layers button[data-view="light"]'); });
+  await waitStyle('liberty');
+  ok(await page.evaluate(() => !!window.__map.getLayer('bld3d')), '3D stays on after changing map view');
+  if (!(await page.isVisible('#layers'))) await page.click('#layersBtn');
+  await page.click('#btn3d');
+  if (await page.isVisible('#layers')) await page.click('#layersBtn');
+
+  console.log('Tabs and buttons');
+  for (const t of ['route', 'places', 'family']) {
+    await page.click('#tabs button[data-tab="' + t + '"]');
+    ok(await page.isVisible('#tab-' + t), 'tab ' + t + ' opens');
+  }
+  await page.click('#locate'); ok(true, 'locate button');
+  await page.click('#addPlaceFab');
+  ok(await page.isVisible('#pickHint'), 'add place shows the hint');
+  await page.mouse.click(200, 300);
+  await page.waitForTimeout(300);
+  await page.click('#settingsBtn');
+  ok(await page.isVisible('#tab-family'), 'settings opens the family tab');
+
+  console.log('Themes');
+  for (const t of ['bordo', 'lila', 'zold', 'narancs']) {
+    await page.click('#themes button[data-theme="' + t + '"]');
+    const cur = await page.evaluate(() => document.documentElement.dataset.theme || 'narancs');
+    ok(cur === t, 'theme ' + t);
+  }
+
+  console.log('Member detail');
+  await page.click('#list .member >> nth=1');
+  ok(await page.isVisible('#tab-detail'), 'tapping a member opens the detail');
+  await page.click('#tab-detail [data-msg] >> nth=0');
+  await page.click('#detBack');
+  await page.click('#list .member >> nth=0');
+  await page.click('#tab-detail [data-status] >> nth=0');
+  await page.waitForTimeout(300);
+  ok(/Elküldve neki/.test(await page.textContent('#toast')), 'own status sent to the chosen people');
+  await page.click('#detBack');
+
+  ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await browser.close();
+  server.close();
+  console.log(failures ? failures + ' check(s) failed' : 'All checks passed');
+  process.exit(failures ? 1 : 0);
+})();

@@ -157,7 +157,7 @@
     dark: 'https://tiles.openfreemap.org/styles/dark',
     light: 'https://tiles.openfreemap.org/styles/liberty',
     sat: {
-      version: 8,
+      version: 8, name: 'sat',
       glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
       sources: {
         sat: { type: 'raster', tileSize: 256, maxzoom: 19, attribution: 'Esri World Imagery',
@@ -169,6 +169,7 @@
   function initMap() {
     map = new maplibregl.Map({ container: 'map', style: STYLES[view], center: [19.0402, 47.4979], zoom: 7, maxPitch: 70, attributionControl: { compact: true } });
     map.on('style.load', addOverlays);
+    if (window.CSALADI_GPS_DEMO) window.__map = map;   // for the automated UI test
     map.on('click', (e) => {
       if (!picking) return;
       picking = false;

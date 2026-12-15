@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ vars.SUPABASE_READY == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

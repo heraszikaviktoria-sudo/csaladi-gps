@@ -26,10 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
+        if: env.SUPABASE_ACCESS_TOKEN != ''
         with: { version: latest }
       - name: Supabase adatok
+        if: env.SUPABASE_ACCESS_TOKEN != ''
         run: ./scripts/supabase-env.sh
+      # Without Supabase settings the page runs in demo mode with sample data.
       - name: config.js
+        if: env.SUPABASE_ACCESS_TOKEN != ''
         run: |
           cat > web/config.js <<CFG
           window.CSALADI_GPS_CONFIG = {

@@ -1,13 +1,14 @@
 {
   "expo": {
-    "name": "csaladi-gps",
+    "name": "Családi GPS",
     "slug": "csaladi-gps",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "hu.csaladigps.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -16,10 +17,33 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "hu.csaladigps.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "A Családi GPS a helyzetedet csak a családoddal osztja meg, amikor bekapcsolod a megosztást.",
+          "locationAlwaysAndWhenInUsePermission": "A helymegosztás akkor is működik, ha az app a háttérben van. Bármikor kikapcsolhatod az appban.",
+          "locationAlwaysPermission": "A helymegosztás akkor is működik, ha az app a háttérben van. Bármikor kikapcsolhatod az appban.",
+          "motionUsagePermission": false,
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "react-native-maps",
+        {
+          "androidGoogleMapsApiKey": ""
+        }
+      ]
+    ],
+    "scheme": "csaladigps"
   }
 }

@@ -1,6 +1,9 @@
 name: Szülői app (iPhone)
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Supabase beállítás']
+    types: [completed]
   push:
     branches: [main]
     paths: ['web/**', '.github/workflows/pages.yml']
@@ -26,23 +29,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
-        if: env.SUPABASE_ACCESS_TOKEN != ''
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
         with: { version: latest }
-      - name: Supabase adatok
-        if: env.SUPABASE_ACCESS_TOKEN != ''
-        run: ./scripts/supabase-env.sh
       # Without Supabase settings the page runs in demo mode with sample data.
       - name: config.js
-        if: env.SUPABASE_ACCESS_TOKEN != ''
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
         run: |
-          cat > web/config.js <<CFG
-          window.CSALADI_GPS_CONFIG = {
-            supabaseUrl: '${SUPABASE_URL}',
-            supabaseKey: '${SUPABASE_KEY}',
-            vapidPublicKey: '${{ secrets.VAPID_PUBLIC_KEY }}',
-          };
-          CFG
+          ./scripts/supabase-env.sh
+          URL=$(grep '^SUPABASE_URL=' "$GITHUB_ENV" | tail -1 | cut -d= -f2-)
+          KEY=$(grep '^SUPABASE_KEY=' "$GITHUB_ENV" | tail -1 | cut -d= -f2-)
+          VAPID=$(./scripts/config-get.sh vapid_public)
+          jq -n --arg u "$URL" --arg k "$KEY" --arg v "$VAPID" \
+            '"window.CSALADI_GPS_CONFIG = " + ({supabaseUrl: $u, supabaseKey: $k, vapidPublicKey: $v} | tojson) + ";"' -r > web/config.js
       - uses: actions/configure-pages@v5
+        with: { enablement: true }
       - uses: actions/upload-pages-artifact@v3
         with: { path: web }
       - id: deployment

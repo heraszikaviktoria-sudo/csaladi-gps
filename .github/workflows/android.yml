@@ -1,6 +1,9 @@
 name: Android APK
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Supabase beállítás']
+    types: [completed]
   push:
     branches: [main]
     paths: ['src/**', 'app.json', 'app.config.js', 'package.json', 'package-lock.json', 'assets/**', '.github/workflows/android.yml']
@@ -13,10 +16,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    if: ${{ vars.SUPABASE_READY == 'true' }}
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    outputs:
+      ready: ${{ steps.c.outputs.ready }}
+    steps:
+      - id: c
+        env:
+          T: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          R: ${{ secrets.SUPABASE_PROJECT_REF }}
+          OK: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+        run: echo "ready=$([ -n "$T" ] && [ -n "$R" ] && [ "$OK" = true ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
@@ -47,17 +63,19 @@ jobs:
 
       - name: Aláírás
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > release.jks
+          ./scripts/config-get.sh keystore_b64 | base64 -d > release.jks
+          PW="$(./scripts/config-get.sh keystore_password)"
+          echo "::add-mask::$PW"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release.apk aligned.apk
-          "$BT/apksigner" sign --ks release.jks --ks-pass "pass:${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
-            --ks-key-alias csaladigps --out csaladi-gps.apk aligned.apk
+          "$BT/apksigner" sign --ks release.jks --ks-pass "pass:$PW" --ks-key-alias csaladigps --out csaladi-gps.apk aligned.apk
           "$BT/apksigner" verify csaladi-gps.apk
+          rm release.jks
 
-      - name: Közzététel (Releases → latest)
+      - name: Közzététel (Releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete app --yes --cleanup-tag || true
           gh release create app csaladi-gps.apk --title "Családi GPS – Android" \
-            --notes "Letöltés: csaladi-gps.apk ($(date -u +%Y-%m-%d))" --latest
+            --notes "Telepítés: töltsd le a csaladi-gps.apk fájlt a gyerek telefonján ($(date -u +%Y-%m-%d))." --latest

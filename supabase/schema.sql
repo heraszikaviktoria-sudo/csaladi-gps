@@ -541,3 +541,10 @@ begin
 end $$;
 revoke all on function public.set_relation(uuid, text) from public, anon;
 grant execute on function public.set_relation(uuid, text) to authenticated;
+
+-- ============ Hozzáférés az apphoz ============
+-- Az új Supabase-projektek alapból nem adnak hozzáférést az új táblákhoz.
+-- Minden tábla RLS-sel védett, így mindenki csak a saját családja sorait éri el.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;

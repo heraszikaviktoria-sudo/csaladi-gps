@@ -2,7 +2,6 @@
 // Map tiles are replaced with small fake styles, so it runs without internet.
 // Usage: node tests/ui-test.js   (serves web/ itself on a free port)
 const http = require('http'), fs = require('fs'), path = require('path');
-const { chromium } = require('playwright');
 const root = path.join(__dirname, '..', 'web');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
@@ -25,23 +24,37 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 (async () => {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  // BROWSER=webkit + REAL_MAP=1 runs it like an iPhone with the real map tiles (in CI, where the internet is open)
+  const pw = require('playwright');
+  const browser = await pw[process.env.BROWSER || 'chromium'].launch();
+  const page = process.env.BROWSER === 'webkit'
+    ? await (await browser.newContext({ ...pw.devices['iPhone 13'] })).newPage()
+    : await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|AJAXError|404/.test(m.text())) errors.push(m.text()); });
-  await page.route(/^https?:\/\/(?!localhost)/, (route) => {
+  if (!process.env.REAL_MAP) await page.route(/^https?:\/\/(?!localhost)/, (route) => {
     const u = route.request().url();
-    if (u.endsWith('/styles/dark')) return route.fulfill({ contentType: 'application/json', body: fakeStyle('dark', '#111111') });
-    if (u.endsWith('/styles/liberty')) return route.fulfill({ contentType: 'application/json', body: fakeStyle('liberty', '#eeeeee') });
+    // the real OpenFreeMap styles (copied into tests/fixtures), tagged with a name so the test can tell them apart
+    for (const n of ['dark', 'liberty']) if (u.endsWith('/styles/' + n)) {
+      const st = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', n + '.json'), 'utf8'));
+      st.name = n;
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(st) });
+    }
     return route.fulfill({ status: 404, body: '' });
   });
 
   await page.goto(base + '#demo');
   await page.waitForFunction(() => window.__map && window.__map.isStyleLoaded());
-  const styleName = () => page.evaluate(() => window.__map.getStyle().name);
   const hasOverlays = () => page.evaluate(() => ['places-fill', 'acc-fill', 'route-line'].every((id) => !!window.__map.getLayer(id)));
-  const waitStyle = (n) => page.waitForFunction((n) => window.__map.isStyleLoaded() && window.__map.getStyle().name === n, n, { timeout: 5000 }).catch(() => {});
+  // real styles carry no name: tell them apart by a layer only that style has
+  const styleName = () => page.evaluate(() => {
+    const st = window.__map.getStyle();
+    if (st.name) return st.name;
+    const ids = st.layers.map((l) => l.id);
+    return ids.includes('sat') ? 'sat' : ids.length > 80 ? 'liberty' : 'dark';
+  });
+  const waitStyle = async (n) => { for (let i = 0; i < 60; i++) { if (await page.evaluate(() => window.__map.isStyleLoaded()) && (await styleName()) === n) return; await page.waitForTimeout(250); } };
 
   console.log('Map views');
   ok((await styleName()) === 'dark', 'starts with the dark street map');

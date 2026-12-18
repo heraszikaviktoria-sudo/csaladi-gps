@@ -1,0 +1,23 @@
+name: iPhone-teszt (valódi térkép)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['web/**', 'tests/**', '.github/workflows/iphone-test.yml']
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Böngészők
+        run: |
+          npm i --no-save --no-package-lock playwright@1.66.0 --prefix /tmp/pw
+          npx --prefix /tmp/pw playwright install --with-deps webkit chromium
+      - name: iPhone (WebKit), valódi térképpel
+        run: NODE_PATH=/tmp/pw/node_modules BROWSER=webkit REAL_MAP=1 node tests/ui-test.js
+      - name: Chrome, valódi térképpel
+        if: always()
+        run: NODE_PATH=/tmp/pw/node_modules REAL_MAP=1 node tests/ui-test.js

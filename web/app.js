@@ -228,7 +228,23 @@
   }
   document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $('layersBtn').onclick = () => { $('layers').classList.toggle('hidden'); renderLayersMenu(); };
-  $('locate').onclick = () => fitAll(true);
+  $('locate').onclick = () => {
+    // a tap also (re)starts my own position: iPhone asks for permission more reliably after a tap
+    if (!window.CSALADI_GPS_DEMO && me && shareMeOn() && navigator.geolocation) {
+      const mine = locations[me.user_id];
+      if (!mine || !mine.sharing || minsSince(mine.updated_at) > 2) {
+        if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+        geoWatch = null;
+        toast('Helyzeted keresése…', 3000);
+        startShareMe();
+        navigator.geolocation.getCurrentPosition((pos) => {
+          map.easeTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 16 });
+        }, () => {}, { enableHighAccuracy: true, timeout: 20000 });
+        return;
+      }
+    }
+    fitAll(true);
+  };
   $('addPlaceFab').onclick = () => { setTab('places'); setExpanded(false); startPicking(); };
 
   function fitAll(force) {
@@ -494,6 +510,12 @@
   // The parent's own position. iPhone lets a web app read the location only while it is open.
   let geoWatch = null, lastSent = 0;
   function shareMeOn() { try { return localStorage.getItem('shareMe') !== '0'; } catch (e) { return true; } }
+  function geoError(err) {
+    if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+    geoWatch = null;   // a tap on the locate button tries again
+    if (err.code === 1) toast('Nincs engedély a helyzetedhez. Beállítások → Adatvédelem és biztonság → Helymeghatározás → Safari webhelyek → Az app használata közben. Utána nyisd meg újra az appot.', 12000);
+    else toast('Nem sikerült meghatározni a helyzeted. Menj ablak közelébe vagy szabad ég alá, és koppints a célkereszt gombra.', 8000);
+  }
   function startShareMe() {
     if (window.CSALADI_GPS_DEMO || !navigator.geolocation || geoWatch != null) return;
     geoWatch = navigator.geolocation.watchPosition(async (pos) => {
@@ -509,7 +531,7 @@
       locations[me.user_id] = { ...(prev || {}), ...row };
       drawMarkers(); drawAccuracy(); renderRail(); renderMembers();
       await sb.from('locations').upsert(row);
-    }, (err) => { if (err.code === 1) toast('A helyzeted megosztásához engedélyezd a helyhozzáférést (Beállítások → Safari → Hely).', 9000); },
+    }, geoError,
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
   }
   async function stopShareMe() {

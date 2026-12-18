@@ -126,7 +126,7 @@ begin
     raise exception 'already_in_family';
   end if;
   loop
-    new_code := upper(substr(translate(encode(gen_random_bytes(8), 'base64'), '+/=0O1Il', ''), 1, 6));
+    new_code := (select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + floor(random() * 32)::int, 1), '') from generate_series(1, 6));
     exit when char_length(new_code) = 6
       and not exists (select 1 from families where code = new_code);
   end loop;
@@ -160,7 +160,7 @@ begin
     raise exception 'not_parent';
   end if;
   loop
-    new_code := upper(substr(translate(encode(gen_random_bytes(8), 'base64'), '+/=0O1Il', ''), 1, 6));
+    new_code := (select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + floor(random() * 32)::int, 1), '') from generate_series(1, 6));
     exit when char_length(new_code) = 6
       and not exists (select 1 from families where code = new_code);
   end loop;

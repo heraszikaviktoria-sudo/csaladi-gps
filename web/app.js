@@ -148,7 +148,12 @@
       res = await sb.rpc('join_family', { invite_code: code, my_name: name, my_role: 'parent' });
     }
     $('btnGo').disabled = false;
-    if (res.error) return alert(String(res.error.message).includes('invalid_code') ? 'Ilyen kód nincs. Ellenőrizd.' : 'Nem sikerült. Próbáld újra.');
+    if (res.error) {
+      const msg = String(res.error.message || '');
+      if (msg.includes('invalid_code')) return alert('Ilyen kód nincs. Ellenőrizd.');
+      if (msg.includes('already_in_family')) return start();
+      return alert('Nem sikerült. Próbáld újra.\n(' + msg.slice(0, 120) + ')');
+    }
     start();
   };
 

@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: zulu, java-version: 17 }
       - uses: supabase/setup-cli@v1
-        with: { version: latest }
+        with: { version: 3.7.0 }
 
       - name: Adatbázis séma
         run: |
@@ -70,3 +70,10 @@ jobs:
             VAPID_PUBLIC_KEY="$(./scripts/config-get.sh vapid_public)" \
             VAPID_PRIVATE_KEY="$(./scripts/config-get.sh vapid_private)" > /dev/null
           supabase functions deploy notify --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --use-api --yes
+
+      - name: Élő próba (belépés, család létrehozása)
+        run: |
+          ./scripts/supabase-env.sh
+          export SUPABASE_URL=$(grep '^SUPABASE_URL=' "$GITHUB_ENV" | tail -1 | cut -d= -f2-)
+          export SUPABASE_KEY=$(grep '^SUPABASE_KEY=' "$GITHUB_ENV" | tail -1 | cut -d= -f2-)
+          ./scripts/smoke-test.sh

@@ -147,7 +147,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.check('#locAll');
   await page.waitForTimeout(300);
   ok(/egész család/.test(await page.textContent('#toast')), 'location shared with everyone again');
+  await page.fill('#myNameIn', 'Viki');
+  await page.click('#myNameSave'); await page.waitForTimeout(300);
+  ok(/Elmentve: Viki/.test(await page.textContent('#toast')), 'own name can be changed');
+  await page.fill('#famNameIn', 'Próba család');
+  await page.click('#famNameSave'); await page.waitForTimeout(400);
+  ok((await page.textContent('#fname')) === 'Próba család', 'family name can be changed');
   await page.click('#detBack');
+  await page.click('#fname'); await page.waitForTimeout(300);
+  ok(await page.isVisible('#myNameIn'), 'tapping the family name opens my profile');
 
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

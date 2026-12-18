@@ -47,6 +47,7 @@
     { user_id: 'kid', family_id: 'f', text: 'Úton vagyok haza', visible_to: ['me', 'dad'], updated_at: iso(now - 4 * 60000) },
     { user_id: 'dad', family_id: 'f', text: 'Indulok haza 10 perc múlva', visible_to: ['me'], updated_at: iso(now - 2 * 60000) },
   ];
+  let famName = 'Kovács család';
   const data = { member_status, members, places, place_presence: presence, location_history: history, arrival_watches: [], family_messages: [], push_subscriptions: [] };
   const handlers = [];
   function emit(table, row) { handlers.filter((h) => h.table === table).forEach((h) => h.cb({ new: row })); }
@@ -59,7 +60,7 @@
   }, 2500);
 
   function q(table) {
-    let rows = () => table === 'locations' ? Object.values(locs) : table === 'families' ? [{ name: 'Kovács család', code: 'DEMO42' }] : (data[table] || []);
+    let rows = () => table === 'locations' ? Object.values(locs) : table === 'families' ? [{ name: famName, code: 'DEMO42' }] : (data[table] || []);
     const filters = [];
     const o = {
       select: () => o, order: () => o, range: () => o, gte: () => o, lt: () => o, neq: () => o, in: () => o,
@@ -89,6 +90,8 @@
       if (fn === 'set_my_profile' && args.new_avatar_url) members[0].avatar_url = args.new_avatar_url;
       if (fn === 'set_member_notify') members.find((m) => m.user_id === args.target).notify_places = args.enabled;
       if (fn === 'set_location_visibility') members[0].location_visible_to = args.visible_to;
+      if (fn === 'set_my_name') members[0].name = args.new_name;
+      if (fn === 'set_family_name') famName = args.new_name;
       if (fn === 'set_relation') members.find((m) => m.user_id === args.target).relation = args.rel;
       return { data: null, error: null };
     },

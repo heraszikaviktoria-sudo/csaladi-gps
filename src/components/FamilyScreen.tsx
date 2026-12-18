@@ -37,6 +37,8 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const [sharing, setSharing] = useState(false);
   const [lastMessage, setLastMessage] = useState<{ from: string; body: string } | null>(null);
   const [phone, setPhone] = useState(me.phone ?? '');
+  const [myName, setMyName] = useState(me.name);
+  const [famName, setFamName] = useState<string | null>(null);
   const [shareWith, setShareWith] = useState<string[]>([]);
   const [shareLoaded, setShareLoaded] = useState(false);
   const [ownText, setOwnText] = useState('');
@@ -96,6 +98,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, () => load())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'families' }, () => load())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, () => {
         checkIncomingMessages().then((msgs) => supabase.from('members').select('*').then((r) => showMessages(msgs, (r.data as Member[]) ?? [])));
       })
@@ -209,6 +212,23 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     } catch {
       Alert.alert('Hiba', 'Nem sikerült feltölteni a képet.');
     }
+  }
+
+  async function saveMyName() {
+    const v = myName.trim();
+    if (!v) return Alert.alert('Hiba', 'Írd be a neved.');
+    const { error } = await supabase.rpc('set_my_name', { new_name: v });
+    Alert.alert(error ? 'Hiba' : 'Elmentve', error ? 'Nem sikerült menteni.' : `Az új neved: ${v}`);
+    load();
+  }
+
+  async function saveFamilyName() {
+    const v = (famName ?? familyName).trim();
+    if (!v) return Alert.alert('Hiba', 'Írd be a család nevét.');
+    const { error } = await supabase.rpc('set_family_name', { new_name: v });
+    Alert.alert(error ? 'Hiba' : 'Elmentve', error ? 'Nem sikerült menteni.' : `A család új neve: ${v}`);
+    setFamName(null);
+    load();
   }
 
   async function savePhone() {
@@ -405,6 +425,23 @@ export default function FamilyScreen({ me, onLeft }: Props) {
               </View>
             );
           })}
+
+          <Text style={styles.section}>Profilom</Text>
+          <View style={styles.phoneRow}>
+            <TextInput value={myName} onChangeText={setMyName} maxLength={40} placeholder="Nevem"
+              placeholderTextColor={colors.muted} style={styles.input} />
+            <Pressable onPress={saveMyName} style={styles.call}><Text style={styles.smallBtnText}>Mentés</Text></Pressable>
+          </View>
+          {myself.role === 'parent' ? (
+            <>
+              <Text style={styles.muted}>Család neve</Text>
+              <View style={styles.phoneRow}>
+                <TextInput value={famName ?? familyName} onChangeText={setFamName} maxLength={60} placeholder="Család neve"
+                  placeholderTextColor={colors.muted} style={styles.input} />
+                <Pressable onPress={saveFamilyName} style={styles.call}><Text style={styles.smallBtnText}>Mentés</Text></Pressable>
+              </View>
+            </>
+          ) : null}
 
           <Text style={styles.section}>Telefonszámom</Text>
           <View style={styles.phoneRow}>

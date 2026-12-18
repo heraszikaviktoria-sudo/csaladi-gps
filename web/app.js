@@ -373,6 +373,7 @@
   }
   document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
   $('settingsBtn').onclick = () => { setTab('family'); setExpanded(true); };
+  $('fname').onclick = () => { if (me) { openDetail(me.user_id); setExpanded(true); } };
   function applyTheme(t) {
     if (!THEMES[t]) t = 'narancs';
     if (t === 'narancs') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -386,7 +387,6 @@
   }
   $('themes').querySelectorAll('button').forEach((b) => (b.onclick = () => applyTheme(b.dataset.theme)));
   applyTheme((() => { try { return localStorage.getItem('theme'); } catch (e) { return null; } })());
-  $('fname').onclick = () => fitAll(true);
 
   // ---------- data ----------
   function showMain() {
@@ -440,6 +440,7 @@
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, load)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'families' }, load)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'place_events' }, (p) => {
         const ev = p.new, who = memberById(ev.user_id), pl = places.find((x) => x.id === ev.place_id);
         if (who && pl) toast(ev.kind === 'arrive' ? who.name + ' megérkezett: ' + pl.name : who.name + ' elindult innen: ' + pl.name);
@@ -595,6 +596,10 @@
             (m.location_visible_to == null ? ' disabled' : '') + '> ' + esc(x.name) + '</label>').join('') + '</div>' : '') +
         '<button class="chip" data-invite style="margin-top:8px">+ Új személy</button>' +
         '</div>' +
+        '<div class="card"><b>Profilom</b>' +
+          '<div class="row" style="margin-top:8px"><input id="myNameIn" maxlength="40" value="' + esc(m.name) + '" aria-label="Nevem"><button class="chip" id="myNameSave">Mentés</button></div>' +
+          (parent && family ? '<div style="margin-top:10px;font-weight:700">Család neve</div><div class="row" style="margin-top:6px"><input id="famNameIn" maxlength="60" value="' + esc(family.name) + '" aria-label="Család neve"><button class="chip" id="famNameSave">Mentés</button></div>' : '') +
+        '</div>' +
         '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
         '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
@@ -659,6 +664,20 @@
       const v = prompt('Telefonszámod (a család hívhat róla):', me.phone || '');
       if (v == null) return;
       await sb.rpc('set_my_phone', { new_phone: v });
+      load();
+    };
+    if ($('myNameSave')) $('myNameSave').onclick = async () => {
+      const v = $('myNameIn').value.trim();
+      if (!v) return toast('Írd be a neved.');
+      const { error } = await sb.rpc('set_my_name', { new_name: v });
+      toast(error ? 'Nem sikerült menteni.' : 'Elmentve: ' + v);
+      load();
+    };
+    if ($('famNameSave')) $('famNameSave').onclick = async () => {
+      const v = $('famNameIn').value.trim();
+      if (!v) return toast('Írd be a család nevét.');
+      const { error } = await sb.rpc('set_family_name', { new_name: v });
+      toast(error ? 'Nem sikerült menteni.' : 'A család új neve: ' + v);
       load();
     };
     if ($('detInvite')) $('detInvite').onclick = () => share(family.name, family.code);

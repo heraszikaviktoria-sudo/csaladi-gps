@@ -586,6 +586,29 @@ drop policy if exists "events read" on public.place_events;
 create policy "events read" on public.place_events for select
   using (family_id = public.my_family_id() and public.can_see_location(user_id));
 
+-- ============ Név és családnév módosítása ============
+create or replace function public.set_my_name(new_name text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if length(trim(coalesce(new_name, ''))) = 0 then raise exception 'empty_name'; end if;
+  update members set name = left(trim(new_name), 40) where user_id = auth.uid();
+end $$;
+
+create or replace function public.set_family_name(new_name text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.i_am_parent() then raise exception 'parents_only'; end if;
+  if length(trim(coalesce(new_name, ''))) = 0 then raise exception 'empty_name'; end if;
+  update families set name = left(trim(new_name), 60) where id = public.my_family_id();
+end $$;
+revoke all on function public.set_my_name(text) from public, anon;
+revoke all on function public.set_family_name(text) from public, anon;
+grant execute on function public.set_my_name(text) to authenticated;
+grant execute on function public.set_family_name(text) to authenticated;
+do $$ begin
+  alter publication supabase_realtime add table public.families;
+exception when duplicate_object then null; end $$;
+
 -- ============ Hozzáférés az apphoz ============
 -- Az új Supabase-projektek alapból nem adnak hozzáférést az új táblákhoz.
 -- Minden tábla RLS-sel védett, így mindenki csak a saját családja sorait éri el.

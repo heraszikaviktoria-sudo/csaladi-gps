@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       ready: ${{ steps.c.outputs.ready }}
     steps:
@@ -31,7 +31,7 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.ready == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: zulu, java-version: 17 }
       - uses: supabase/setup-cli@v1
-        with: { version: latest }
+        with: { version: 3.7.0 }
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Supabase adatok
@@ -59,7 +59,7 @@ jobs:
 
       - name: APK építése
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+        run: ./gradlew assembleRelease --no-daemon --stacktrace -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
       - name: Aláírás
         run: |

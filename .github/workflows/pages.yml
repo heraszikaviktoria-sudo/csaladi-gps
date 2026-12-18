@@ -38,7 +38,7 @@ jobs:
           NODE_PATH=/tmp/pw/node_modules node tests/ui-test.js
       - uses: supabase/setup-cli@v1
         if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''
-        with: { version: latest }
+        with: { version: 3.7.0 }
       # Without Supabase settings the page runs in demo mode with sample data.
       - name: config.js
         if: env.SUPABASE_ACCESS_TOKEN != '' && env.SUPABASE_PROJECT_REF != ''

@@ -66,7 +66,7 @@ jobs:
 
       - name: Értesítésküldő függvény
         run: |
-          supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" \
+          supabase secrets set --yes --project-ref "$SUPABASE_PROJECT_REF" \
             VAPID_PUBLIC_KEY="$(./scripts/config-get.sh vapid_public)" \
             VAPID_PRIVATE_KEY="$(./scripts/config-get.sh vapid_private)" > /dev/null
-          supabase functions deploy notify --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --use-api
+          supabase functions deploy notify --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --use-api --yes

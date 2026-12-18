@@ -107,6 +107,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#tab-detail [data-status] >> nth=0');
   await page.waitForTimeout(300);
   ok(/Elküldve neki/.test(await page.textContent('#toast')), 'own status sent to the chosen people');
+  await page.uncheck('#locAll');
+  await page.waitForTimeout(300);
+  ok(/Csak ők látják/.test(await page.textContent('#toast')), 'location shared with chosen people only');
+  await page.uncheck('[data-locshare="kid"]');
+  await page.waitForTimeout(300);
+  ok(/Csak ők látják: Apa/.test(await page.textContent('#toast')), 'location hidden from one member');
+  await page.check('#locAll');
+  await page.waitForTimeout(300);
+  ok(/egész család/.test(await page.textContent('#toast')), 'location shared with everyone again');
   await page.click('#detBack');
 
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));

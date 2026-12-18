@@ -178,6 +178,19 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     load();
   }
 
+  async function setLocationVisibility(ids: string[] | null) {
+    const { error } = await supabase.rpc('set_location_visibility', { visible_to: ids });
+    if (error) Alert.alert('Hiba', 'Nem sikerült menteni.');
+    load();
+  }
+
+  function toggleLocationViewer(o: Member) {
+    if (myself.role === 'child' && o.role === 'parent') return; // parents always see a child
+    const current = myself.location_visible_to ?? others.map((x) => x.user_id);
+    const next = current.includes(o.user_id) ? current.filter((x) => x !== o.user_id) : [...current, o.user_id];
+    setLocationVisibility(next);
+  }
+
   function toggleShare(id: string) {
     const next = shareWith.includes(id) ? shareWith.filter((x) => x !== id) : [...shareWith, id];
     setShareWith(next);
@@ -279,6 +292,29 @@ export default function FamilyScreen({ me, onLeft }: Props) {
             </View>
             <Switch value={sharing} onValueChange={toggleSharing} trackColor={{ true: colors.primary }} />
           </View>
+
+          {others.length ? (
+            <>
+              <Text style={styles.muted}>Kik látják a helyzetem?</Text>
+              <View style={styles.chips}>
+                <Pressable onPress={() => setLocationVisibility(null)}
+                  style={[styles.chip, myself.location_visible_to == null && styles.chipOn]}>
+                  <Text style={[styles.chipText, myself.location_visible_to == null && { color: colors.onPrimary }]}>Mindenki</Text>
+                </Pressable>
+                {others.map((o) => {
+                  const on = myself.location_visible_to == null || myself.location_visible_to.includes(o.user_id)
+                    || (myself.role === 'child' && o.role === 'parent');
+                  return (
+                    <Pressable key={o.user_id} onPress={() => toggleLocationViewer(o)} style={[styles.chip, on && styles.chipOn]}
+                      accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                      <Text style={[styles.chipText, on && { color: colors.onPrimary }]}>{on ? '✓ ' : ''}{o.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {myself.role === 'child' ? <Text style={styles.muted}>A szüleid mindig látják, hol vagy.</Text> : null}
+            </>
+          ) : null}
 
           <Text style={styles.section}>Gyors üzenet</Text>
           <Text style={styles.muted}>Ki láthatja?</Text>

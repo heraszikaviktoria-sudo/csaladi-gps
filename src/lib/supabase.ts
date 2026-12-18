@@ -28,6 +28,7 @@ export type Member = {
   status_text?: string | null;
   status_at?: string | null;
   status_to?: string[] | null;
+  location_visible_to?: string[] | null;
   phone?: string | null;
 };
 

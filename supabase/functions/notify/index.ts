@@ -19,12 +19,14 @@ async function buildPlaceEvent(id: number): Promise<Built | null> {
   const { data: ev } = await supabase.from('place_events').select('*').eq('id', id).single();
   if (!ev) return null;
   const { data: place } = await supabase.from('places').select('*').eq('id', ev.place_id).single();
-  const { data: mover } = await supabase.from('members').select('name, notify_places').eq('user_id', ev.user_id).single();
+  const { data: mover } = await supabase.from('members').select('name, notify_places, role, location_visible_to').eq('user_id', ev.user_id).single();
   if (!place || !mover || !mover.notify_places) return null;
   if (ev.kind === 'arrive' && !place.notify_arrive) return null;
   if (ev.kind === 'leave' && !place.notify_leave) return null;
   return {
     familyId: ev.family_id, senderId: ev.user_id, parentsOnly: true, createdAt: ev.created_at,
+    // a parent who shares their position with only some people is reported only to them
+    recipients: mover.role === 'child' ? null : mover.location_visible_to,
     msg: ev.kind === 'arrive'
       ? { title: `${mover.name} megérkezett`, body: `Itt van: ${place.name}` }
       : { title: `${mover.name} elindult`, body: `Elment innen: ${place.name}` },

@@ -584,7 +584,13 @@
         '<button class="chip" data-status="">Törlés</button></div>' +
         '<div class="row" style="margin-top:8px"><input id="ownStatus" maxlength="60" placeholder="Saját szöveg, pl. 10 perc és otthon"><button class="chip" id="ownStatusSend">Küldés</button></div></div>' +
         '<div class="card"><div class="row"><b>Helyzetem megosztása</b><button class="switch' + (shareMeOn() ? ' on' : '') + '" id="shareMe" aria-label="Helyzetem megosztása"><span></span></button></div>' +
-        '<div class="muted">iPhone-on akkor frissül, amikor az app nyitva van.</div></div>' +
+        '<div class="muted">iPhone-on akkor frissül, amikor az app nyitva van.</div>' +
+        (others.length ? '<div style="margin-top:10px;font-weight:700">Kik látják?</div><div class="toggles">' +
+          '<label><input type="checkbox" id="locAll"' + (m.location_visible_to == null ? ' checked' : '') + '> Mindenki a családban</label>' +
+          others.map((x) => '<label><input type="checkbox" data-locshare="' + esc(x.user_id) + '"' +
+            (m.location_visible_to == null || m.location_visible_to.includes(x.user_id) ? ' checked' : '') +
+            (m.location_visible_to == null ? ' disabled' : '') + '> ' + esc(x.name) + '</label>').join('') + '</div>' : '') +
+        '</div>' +
         '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
         '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
@@ -621,6 +627,16 @@
       toast(on ? 'A családod látja, hol vagy.' : 'A helyzeted rejtve.');
       renderDetail();
     };
+    const saveLocShare = async () => {
+      const all = $('locAll').checked;
+      const ids = [...$('tab-detail').querySelectorAll('[data-locshare]')].filter((c) => c.checked).map((c) => c.dataset.locshare);
+      const { error } = await sb.rpc('set_location_visibility', { visible_to: all ? null : ids });
+      if (error) return toast('Nem sikerült menteni.');
+      toast(all ? 'Az egész család látja, hol vagy.' : ids.length ? 'Csak ők látják: ' + ids.map((id) => (memberById(id) || {}).name).join(', ') : 'Most senki nem látja, hol vagy.');
+      load();
+    };
+    if ($('locAll')) $('locAll').onchange = saveLocShare;
+    $('tab-detail').querySelectorAll('[data-locshare]').forEach((c) => (c.onchange = saveLocShare));
     if ($('detNotify')) $('detNotify').onclick = async () => {
       await sb.rpc('set_member_notify', { target: m.user_id, enabled: !m.notify_places });
       m.notify_places = !m.notify_places;

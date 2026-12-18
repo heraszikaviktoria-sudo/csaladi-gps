@@ -88,6 +88,7 @@
       if (fn === 'set_my_profile' && args.clear_status) { const i = member_status.findIndex((x) => x.user_id === 'me'); if (i >= 0) member_status.splice(i, 1); }
       if (fn === 'set_my_profile' && args.new_avatar_url) members[0].avatar_url = args.new_avatar_url;
       if (fn === 'set_member_notify') members.find((m) => m.user_id === args.target).notify_places = args.enabled;
+      if (fn === 'set_location_visibility') members[0].location_visible_to = args.visible_to;
       if (fn === 'set_relation') members.find((m) => m.user_id === args.target).relation = args.rel;
       return { data: null, error: null };
     },

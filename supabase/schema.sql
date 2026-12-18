@@ -542,6 +542,50 @@ end $$;
 revoke all on function public.set_relation(uuid, text) from public, anon;
 grant execute on function public.set_relation(uuid, text) to authenticated;
 
+-- ============ Ki látja a helyzetemet ============
+-- location_visible_to = null → az egész család; különben csak a felsoroltak.
+-- Gyereknél a szülők mindig látják (a szülői felügyelet nem kapcsolható ki).
+alter table public.members add column if not exists location_visible_to uuid[];
+
+create or replace function public.can_see_location(owner uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select owner = auth.uid() or exists (
+    select 1 from members o join members v on v.family_id = o.family_id
+    where o.user_id = owner and v.user_id = auth.uid()
+      and (o.location_visible_to is null or v.user_id = any(o.location_visible_to)
+           or (o.role = 'child' and v.role = 'parent'))
+  )
+$$;
+
+create or replace function public.set_location_visibility(visible_to uuid[])
+returns void language plpgsql security definer set search_path = public as $$
+declare fid uuid;
+begin
+  select family_id into fid from members where user_id = auth.uid();
+  if fid is null then raise exception 'not_in_family'; end if;
+  update members set location_visible_to = case
+      when visible_to is null then null
+      else coalesce((select array_agg(user_id) from members
+                     where family_id = fid and user_id = any(visible_to) and user_id <> auth.uid()), '{}')
+    end
+  where user_id = auth.uid();
+end $$;
+revoke all on function public.set_location_visibility(uuid[]) from public, anon;
+grant execute on function public.set_location_visibility(uuid[]) to authenticated;
+revoke all on function public.can_see_location(uuid) from public, anon;
+grant execute on function public.can_see_location(uuid) to authenticated;
+
+drop policy if exists "locations read" on public.locations;
+create policy "locations read" on public.locations for select using (public.can_see_location(user_id));
+drop policy if exists "history read" on public.location_history;
+create policy "history read" on public.location_history for select using (public.can_see_location(user_id));
+drop policy if exists "presence read" on public.place_presence;
+create policy "presence read" on public.place_presence for select
+  using (place_id in (select id from public.places where family_id = public.my_family_id()) and public.can_see_location(user_id));
+drop policy if exists "events read" on public.place_events;
+create policy "events read" on public.place_events for select
+  using (family_id = public.my_family_id() and public.can_see_location(user_id));
+
 -- ============ Hozzáférés az apphoz ============
 -- Az új Supabase-projektek alapból nem adnak hozzáférést az új táblákhoz.
 -- Minden tábla RLS-sel védett, így mindenki csak a saját családja sorait éri el.

@@ -64,7 +64,8 @@
     toast._t = setTimeout(() => t.classList.add('hidden'), ms || 5000);
   }
   const memberById = (id) => members.find((m) => m.user_id === id);
-  const colorOf = (uid) => COLORS[Math.max(0, members.findIndex((m) => m.user_id === uid)) % COLORS.length];
+  // the first member (usually the family's creator) takes the theme colour, the others keep distinct colours
+  const colorOf = (uid) => { const i = Math.max(0, members.findIndex((m) => m.user_id === uid)) % COLORS.length; return i === 0 ? accent() : COLORS[i]; };
   function avatarHtml(m) {
     return m.avatar_url ? '<img src="' + esc(m.avatar_url) + '" alt="">' : esc(m.name.slice(0, 1).toUpperCase());
   }
@@ -377,6 +378,7 @@
     if (t === 'narancs') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
     try { localStorage.setItem('theme', t); } catch (e) {}
     $('themes').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
+    if (typeof drawMarkers === 'function' && members.length) { drawMarkers(); renderRail(); renderMembers(); }
     if (map && map.getLayer && map.getLayer('places-fill')) {
       map.setPaintProperty('places-fill', 'fill-color', accent());
       map.setPaintProperty('places-line', 'line-color', accent());

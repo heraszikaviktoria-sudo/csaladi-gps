@@ -70,6 +70,13 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     ok(active === v, '  menu highlights ' + v);
   }
 
+  console.log('Readability over the light map');
+  await page.click('#layersBtn');
+  const bg = await page.$eval('#layers', (e) => getComputedStyle(e).backgroundColor);
+  const alpha = (bg.match(/rgba?\(([^)]+)\)/) || [, '0,0,0,0'])[1].split(',').map(Number)[3] ?? 1;
+  ok(alpha >= 0.8, 'map-view menu has a solid dark background (' + bg + ')');
+  await page.click('#layersBtn');
+
   console.log('3D buildings');
   for (const v of ['dark', 'light']) {
     await page.click('#layersBtn');
@@ -105,10 +112,21 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.isVisible('#tab-family'), 'settings opens the family tab');
 
   console.log('Themes');
+  const look = () => page.evaluate(() => ({
+    fab: getComputedStyle(document.getElementById('locate')).borderTopColor,
+    tab: getComputedStyle(document.querySelector('#tabs button.on')).backgroundImage,
+    rail: getComputedStyle(document.querySelector('#rail button')).backgroundColor,
+  }));
+  const seen = {};
   for (const t of ['bordo', 'lila', 'zold', 'narancs']) {
     await page.click('#themes button[data-theme="' + t + '"]');
     const cur = await page.evaluate(() => document.documentElement.dataset.theme || 'narancs');
     ok(cur === t, 'theme ' + t);
+    const l = await look();
+    for (const k of Object.keys(l)) {
+      ok(!Object.values(seen).some((p) => p[k] === l[k]), '  ' + t + ': ' + k + ' colour follows the theme');
+    }
+    seen[t] = l;
   }
 
   console.log('Member detail');

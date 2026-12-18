@@ -1,7 +1,7 @@
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { checkIncomingMessages } from './messages';
+import { checkFamilyEvents, checkIncomingMessages } from './messages';
 import { queueAndSend } from './outbox';
 import { Fix, markSharingStopped } from './supabase';
 
@@ -39,6 +39,7 @@ TaskManager.defineTask<TaskData>(LOCATION_TASK, async ({ data, error }) => {
     await queueAndSend(data.locations.map((l) => toFix(l, battery)));
     // Messages from the family ("Szeretlek", "Hívj fel"...) appear as phone notifications.
     await checkIncomingMessages();
+    await checkFamilyEvents();
   } catch {
     // Network is down: the next update will try again.
   }

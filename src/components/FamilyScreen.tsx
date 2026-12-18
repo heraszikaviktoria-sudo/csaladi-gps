@@ -17,9 +17,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { askIgnoreBatteryOptimization, openXiaomiAutostart } from '../lib/battery';
 import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
-import { checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
+import { checkFamilyEvents, checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
 import { pickAndUploadAvatar } from '../lib/profile';
 import FamilyMap from './FamilyMap';
+import PlacesSection from './PlacesSection';
 import { flush as flushOutbox } from '../lib/outbox';
 import { Member, MemberLocation, supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -99,6 +100,8 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, () => load())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'families' }, () => load())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'place_events' }, () => { checkFamilyEvents().catch(() => {}); })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_alerts' }, () => { checkFamilyEvents().catch(() => {}); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, () => {
         checkIncomingMessages().then((msgs) => supabase.from('members').select('*').then((r) => showMessages(msgs, (r.data as Member[]) ?? [])));
       })
@@ -447,6 +450,8 @@ export default function FamilyScreen({ me, onLeft }: Props) {
           <View style={styles.phoneRow}>
             <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} onEndEditing={savePhone} />
           </View>
+
+          <PlacesSection canEdit={myself.role === 'parent'} />
 
           <Text style={styles.section}>Téma</Text>
           <View style={styles.chips}>

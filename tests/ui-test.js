@@ -111,6 +111,24 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#settingsBtn');
   ok(await page.isVisible('#tab-family'), 'settings opens the family tab');
 
+  console.log('Places by address');
+  page.on('dialog', (d) => d.accept(d.message().includes('neve') ? 'Edzés' : undefined));
+  await page.click('#tabs button[data-tab="places"]');
+  await page.fill('#placeQuery', 'Bartók Béla út 10');
+  await page.click('#placeSearch');
+  await page.waitForSelector('[data-hit]');
+  ok(true, 'address search lists results');
+  const before = await page.$$eval('#placeList .place', (x) => x.length);
+  await page.click('[data-hit]'); await page.waitForTimeout(400);
+  ok((await page.$$eval('#placeList .place', (x) => x.length)) === before + 1, 'place added from the address');
+  const last = '#placeList .place:last-child';
+  ok(await page.$eval(last + ' [data-f="notify_arrive"]', (e) => e.checked) && await page.$eval(last + ' [data-f="notify_leave"]', (e) => e.checked), 'arrive and leave alerts start switched on');
+  await page.click(last + ' [data-f="notify_leave"]'); await page.waitForTimeout(300);
+  ok(!(await page.$eval(last + ' [data-f="notify_leave"]', (e) => e.checked)), 'leave alert can be switched off on its own');
+  await page.click('#placeHere'); await page.waitForTimeout(400);
+  ok((await page.$$eval('#placeList .place', (x) => x.length)) === before + 2, 'place added where I am now');
+  await page.click('#tabs button[data-tab="family"]');
+
   console.log('Themes');
   const look = () => page.evaluate(() => ({
     fab: getComputedStyle(document.getElementById('locate')).borderTopColor,

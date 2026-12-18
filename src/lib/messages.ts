@@ -50,3 +50,58 @@ export async function checkIncomingMessages(): Promise<FamilyMessage[]> {
   await AsyncStorage.setItem(LAST_SEEN_KEY, data[data.length - 1].created_at);
   return data as FamilyMessage[];
 }
+
+const EVENTS_SEEN_KEY = 'events-last-seen';
+const ALERTS_SEEN_KEY = 'alerts-last-seen';
+
+async function notify(title: string, body: string) {
+  await Notifications.scheduleNotificationAsync({
+    content: { title, body },
+    trigger: Platform.OS === 'android' ? { channelId: 'family' } : null,
+  });
+}
+
+/**
+ * Arrive / leave alerts for places, SOS and shared statuses as phone notifications on Android
+ * (the iPhone app gets these as web push). Runs with every location update and when the app is open.
+ */
+export async function checkFamilyEvents() {
+  const { data: session } = await supabase.auth.getSession();
+  const me = session.session?.user.id;
+  if (!me) return;
+  const { data: members } = await supabase.from('members').select('user_id, name, role, notify_places');
+  const mine = members?.find((m) => m.user_id === me);
+  if (!mine) return;
+  const nameOf = (id: string) => members?.find((m) => m.user_id === id)?.name ?? 'Valaki';
+  const hourAgo = new Date(Date.now() - 60 * 60000).toISOString();
+
+  if (mine.role === 'parent') {
+    const since = (await AsyncStorage.getItem(EVENTS_SEEN_KEY)) ?? hourAgo;
+    const { data: events } = await supabase.from('place_events').select('*').gt('created_at', since).neq('user_id', me).order('created_at');
+    if (events?.length) {
+      const { data: places } = await supabase.from('places').select('id, name, notify_arrive, notify_leave');
+      for (const ev of events) {
+        const place = places?.find((p) => p.id === ev.place_id);
+        const mover = members?.find((m) => m.user_id === ev.user_id);
+        if (!place || !mover?.notify_places) continue;
+        if (ev.kind === 'arrive' && place.notify_arrive) await notify(`${mover.name} megérkezett`, `Itt van: ${place.name}`);
+        if (ev.kind === 'leave' && place.notify_leave) await notify(`${mover.name} elindult`, `Elment innen: ${place.name}`);
+      }
+      await AsyncStorage.setItem(EVENTS_SEEN_KEY, events[events.length - 1].created_at);
+    }
+  }
+
+  const since = (await AsyncStorage.getItem(ALERTS_SEEN_KEY)) ?? hourAgo;
+  const { data: alerts } = await supabase.from('family_alerts').select('*').gt('created_at', since).neq('user_id', me).order('created_at');
+  if (alerts?.length) {
+    for (const a of alerts) {
+      const forMe = a.kind === 'sos' || (a.recipients ? a.recipients.includes(me) : mine.role === 'parent');
+      if (!forMe) continue;
+      const who = nameOf(a.user_id);
+      if (a.kind === 'sos') await notify(`SOS – ${who} segítséget kér!`, 'Nyisd meg az appot, hogy lásd, hol van.');
+      else if (a.kind === 'noshow') await notify(`${who} nem érkezett meg időben`, `Még nincs itt: ${a.message}`);
+      else await notify(who, a.message ?? '');
+    }
+    await AsyncStorage.setItem(ALERTS_SEEN_KEY, alerts[alerts.length - 1].created_at);
+  }
+}

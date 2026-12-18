@@ -826,7 +826,7 @@
   // ---------- places ----------
   function renderPlaces() {
     const parent = me.role === 'parent';
-    $('addPlace').classList.toggle('hidden', !parent);
+    $('placeAdd').classList.toggle('hidden', !parent);
     if (!places.length) { $('placeList').innerHTML = '<p class="muted" style="text-align:center;padding:12px">Még nincs hely. Adj hozzá pl. Otthon, Iskola, Mama.</p>'; return; }
     $('placeList').innerHTML = places.map((p) =>
       '<div class="place" data-id="' + p.id + '"><div class="row"><div class="pn">' + esc(p.name) + '</div>' +
@@ -858,13 +858,57 @@
       if (p) map.easeTo({ center: [p.longitude, p.latitude], zoom: 16 });
     }
   };
+  // address search: OpenStreetMap's free geocoder (Nominatim), Photon as a fallback
+  async function geocode(q) {
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=hu&countrycodes=hu&q=' + encodeURIComponent(q));
+      if (r.ok) { const j = await r.json(); if (j.length) return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, name: x.name || q })); }
+    } catch (e) {}
+    try {
+      const r = await fetch('https://photon.komoot.io/api/?limit=5&lang=de&q=' + encodeURIComponent(q));
+      const j = await r.json();
+      return (j.features || []).map((f) => {
+        const p = f.properties;
+        return { label: [p.name, p.street && (p.street + (p.housenumber ? ' ' + p.housenumber : '')), p.city].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: p.name || q };
+      });
+    } catch (e) { return null; }
+  }
+  let placeHits = [];
+  async function searchPlaces() {
+    const q = $('placeQuery').value.trim();
+    if (q.length < 3) return toast('Írj be egy címet vagy helynevet.');
+    $('placeResults').innerHTML = '<p class="muted">Keresés…</p>';
+    placeHits = (DEMO ? [{ label: q + ' (minta találat), Budapest', lat: 47.505, lng: 19.06, name: q }] : await geocode(q)) || [];
+    $('placeResults').innerHTML = placeHits.length
+      ? placeHits.map((h, i) => '<button class="result" data-hit="' + i + '">' + esc(h.label) + '</button>').join('')
+      : '<p class="muted">Nincs találat. Próbáld pontosabban, településsel együtt.</p>';
+  }
+  $('placeSearch').onclick = searchPlaces;
+  $('placeQuery').onkeydown = (e) => { if (e.key === 'Enter') searchPlaces(); };
+  $('placeResults').onclick = (e) => {
+    const b = e.target.closest('[data-hit]');
+    if (!b) return;
+    const h = placeHits[+b.dataset.hit];
+    $('placeResults').innerHTML = ''; $('placeQuery').value = '';
+    map.easeTo({ center: [h.lng, h.lat], zoom: 16 });
+    createPlace(h.lat, h.lng, h.name);
+  };
+  $('placeHere').onclick = () => {
+    const mine = me && locations[me.user_id];
+    if (mine && mine.sharing && minsSince(mine.updated_at) < 10) return createPlace(mine.latitude, mine.longitude);
+    if (!navigator.geolocation) return toast('Nem érem el a helyzeted.');
+    toast('Helyzeted keresése…', 3000);
+    navigator.geolocation.getCurrentPosition((pos) => createPlace(pos.coords.latitude, pos.coords.longitude),
+      () => toast('Nem sikerült meghatározni a helyzeted.'), { enableHighAccuracy: true, timeout: 20000 });
+  };
   function startPicking() { picking = true; $('pickHint').classList.remove('hidden'); }
   $('addPlace').onclick = () => { setExpanded(false); startPicking(); };
-  async function createPlace(lat, lng) {
-    const name = (prompt('Mi legyen a hely neve? (pl. Otthon, Iskola, Mama)') || '').trim();
+  async function createPlace(lat, lng, suggested) {
+    const name = (prompt('Mi legyen a hely neve? (pl. Otthon, Iskola, Mama)', suggested || '') || '').trim();
     if (!name) return;
-    const { error } = await sb.from('places').insert({ name: name.slice(0, 40), latitude: lat, longitude: lng, radius: 150 });
+    const { error } = await sb.from('places').insert({ name: name.slice(0, 40), latitude: lat, longitude: lng, radius: 150, notify_arrive: true, notify_leave: true });
     if (error) alert('Nem sikerült menteni.');
+    else toast(name + ' elmentve. Lent külön kapcsolhatod az érkezés és az indulás értesítőt.', 6000);
     load();
   }
 

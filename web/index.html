@@ -91,6 +91,7 @@
   .seg { display:flex; gap:12px; padding:10px 0; border-bottom:1px solid rgba(255,255,255,.08); align-items:center; }
   .seg .ico { width:34px; height:34px; border-radius:17px; display:flex; align-items:center; justify-content:center; flex:none; background:rgba(255,255,255,.08) !important; }
   .seg .t { font-weight:700; font-size:15px; }
+  .result { display:block; width:100%; text-align:left; padding:12px; margin-top:6px; border:1px solid var(--line); border-radius:14px; background:rgba(255,255,255,.06); color:var(--ink); font-size:14px; }
   .place { padding:12px 0; border-bottom:1px solid rgba(255,255,255,.08); }
   .place .pn { font-weight:800; font-size:16px; }
   .toggles { display:flex; gap:14px; margin-top:6px; font-size:14px; align-items:center; flex-wrap:wrap; color:var(--ink); }
@@ -230,7 +231,11 @@
     </div>
     <div id="tab-places" class="tab hidden">
       <div id="placeList"></div>
-      <button id="addPlace" class="btn sec">+ Új hely a térképen</button>
+      <div id="placeAdd">
+        <div class="row" style="margin-top:10px"><input id="placeQuery" placeholder="Cím vagy hely, pl. Bartók Béla út 10, Szeged" aria-label="Cím keresése"><button class="chip" id="placeSearch">Keresés</button></div>
+        <div id="placeResults"></div>
+        <div class="familyActions"><button id="placeHere">+ Ahol most vagyok</button><button id="addPlace">+ Kijelölöm a térképen</button></div>
+      </div>
       <button id="pushBtn" class="btn sec hidden">Értesítések bekapcsolása ezen a telefonon</button>
       <div id="pushInfo" class="muted" style="text-align:center;margin-top:8px"></div>
     </div>

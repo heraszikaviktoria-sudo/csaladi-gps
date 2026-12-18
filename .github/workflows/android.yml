@@ -6,7 +6,7 @@ on:
     types: [completed]
   push:
     branches: [main]
-    paths: ['src/**', 'app.json', 'app.config.js', 'package.json', 'package-lock.json', 'assets/**', '.github/workflows/android.yml']
+    paths: ['src/**', 'tests/map-test.js', 'app.json', 'app.config.js', 'package.json', 'package-lock.json', 'assets/**', '.github/workflows/android.yml']
 
 permissions:
   contents: write
@@ -51,6 +51,12 @@ jobs:
 
       - name: Függőségek
         run: npm ci
+      # The map page inside the app must start and show markers before an APK is built.
+      - name: Térkép-teszt
+        run: |
+          npm i --no-save --no-package-lock playwright@1.66.0 --prefix /tmp/pw
+          npx --prefix /tmp/pw playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node tests/map-test.js
 
       - name: Natív projekt
         run: |

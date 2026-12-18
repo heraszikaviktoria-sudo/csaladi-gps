@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', 'tests/**', '.github/workflows/iphone-test.yml']
+    paths: ['web/**', 'tests/**', 'src/components/FamilyMap.tsx', '.github/workflows/iphone-test.yml']
 
 jobs:
   test:
@@ -21,3 +21,6 @@ jobs:
       - name: Chrome, valódi térképpel
         if: always()
         run: NODE_PATH=/tmp/pw/node_modules REAL_MAP=1 node tests/ui-test.js
+      - name: Android-app térképe, valódi térképpel
+        if: always()
+        run: NODE_PATH=/tmp/pw/node_modules REAL_MAP=1 node tests/map-test.js

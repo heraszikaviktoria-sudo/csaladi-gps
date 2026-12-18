@@ -582,6 +582,7 @@
         '<div style="margin-top:10px;font-weight:700">Kivel osztod meg?</div>' +
         (others.length ? '<div class="toggles">' + others.map((x) => '<label><input type="checkbox" data-share="' + esc(x.user_id) + '"' + (chosen.includes(x.user_id) ? ' checked' : '') + '> ' + esc(x.name) + ' <span class="muted">(' + esc(x.relation || (x.role === 'parent' ? 'Szülő' : 'Gyerek')) + ')</span></label>').join('') + '</div>'
           : '<div class="muted">Még nincs más a családban.</div>') +
+        '<button class="chip" data-invite style="margin-top:8px">+ Új személy</button>' +
         '<div class="chipRow">' + MY_STATUSES.map((q) => '<button class="chip" data-status="' + esc(q) + '">' + esc(q) + '</button>').join('') +
         '<button class="chip" data-status="">Törlés</button></div>' +
         '<div class="row" style="margin-top:8px"><input id="ownStatus" maxlength="60" placeholder="Saját szöveg, pl. 10 perc és otthon"><button class="chip" id="ownStatusSend">Küldés</button></div></div>' +
@@ -592,6 +593,7 @@
           others.map((x) => '<label><input type="checkbox" data-locshare="' + esc(x.user_id) + '"' +
             (m.location_visible_to == null || m.location_visible_to.includes(x.user_id) ? ' checked' : '') +
             (m.location_visible_to == null ? ' disabled' : '') + '> ' + esc(x.name) + '</label>').join('') + '</div>' : '') +
+        '<button class="chip" data-invite style="margin-top:8px">+ Új személy</button>' +
         '</div>' +
         '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
         '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
@@ -660,6 +662,8 @@
       load();
     };
     if ($('detInvite')) $('detInvite').onclick = () => share(family.name, family.code);
+    // "+ Új személy": invite someone; once they join they appear in these lists to tick
+    $('tab-detail').querySelectorAll('[data-invite]').forEach((b) => (b.onclick = () => family && share(family.name, family.code)));
   }
   function defaultTime() {
     const d = new Date(Date.now() + 60 * 60000);

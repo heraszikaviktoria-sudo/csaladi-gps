@@ -311,6 +311,9 @@ export default function FamilyScreen({ me, onLeft }: Props) {
                     </Pressable>
                   );
                 })}
+                <Pressable onPress={inviteOthers} style={styles.chip} accessibilityLabel="Új személy meghívása">
+                  <Text style={styles.chipText}>+ Új személy</Text>
+                </Pressable>
               </View>
               {myself.role === 'child' ? <Text style={styles.muted}>A szüleid mindig látják, hol vagy.</Text> : null}
             </>
@@ -328,6 +331,9 @@ export default function FamilyScreen({ me, onLeft }: Props) {
                 </Pressable>
               );
             })}
+            <Pressable onPress={inviteOthers} style={styles.chip} accessibilityLabel="Új személy meghívása">
+              <Text style={styles.chipText}>+ Új személy</Text>
+            </Pressable>
           </View>
           {myself.status_text ? (
             <Text style={styles.muted}>

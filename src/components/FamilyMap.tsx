@@ -22,11 +22,12 @@ export type MapPerson = {
 type Props = { people: MapPerson[]; accent: string; height: number };
 
 const MAPLIBRE = 'https://unpkg.com/maplibre-gl@5.24.2/dist';
+const FALLBACK = 'https://heraszikaviktoria-sudo.github.io/csaladi-gps/vendor';
 
 function html(accent: string) {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
-<script src="${MAPLIBRE}/maplibre-gl.js"></script>
+<script src="${MAPLIBRE}/maplibre-gl.js" onerror="void 0"></script>
 <style>
 html,body,#map{margin:0;height:100%;background:#0B0B0C}
 .pin{width:40px;height:40px;border-radius:20px;border:3px solid #fff;display:flex;align-items:center;justify-content:center;
@@ -43,31 +44,37 @@ html,body,#map{margin:0;height:100%;background:#0B0B0C}
 <script>
 var DARK='https://tiles.openfreemap.org/styles/dark';
 var SAT={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri'}},layers:[{id:'s',type:'raster',source:'s'}]};
-var map=new maplibre.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});
-var markers={},people=[],sat=false,d3=false,fitted=false;
-function add3d(){if(sat||!map.getSource('openmaptiles')||map.getLayer('b3d'))return;
+var map=null,markers={},people=[],sat=false,d3=false,fitted=false;
+function add3d(){if(!map||sat||!map.getSource('openmaptiles')||map.getLayer('b3d'))return;
  map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,
  paint:{'fill-extrusion-color':'#3A2A22','fill-extrusion-height':['coalesce',['get','render_height'],8],
  'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':.85}});}
-map.on('style.load',function(){if(d3)add3d();});
-document.getElementById('sat').onclick=function(){sat=!sat;this.classList.toggle('on',sat);map.setStyle(sat?SAT:DARK);};
-document.getElementById('d3').onclick=function(){d3=!d3;this.classList.toggle('on',d3);
+document.getElementById('sat').onclick=function(){if(!map)return;sat=!sat;this.classList.toggle('on',sat);map.setStyle(sat?SAT:DARK,{diff:false});};
+document.getElementById('d3').onclick=function(){if(!map)return;d3=!d3;this.classList.toggle('on',d3);
  if(d3){add3d();map.easeTo({pitch:60,zoom:Math.max(map.getZoom(),16)});}else{if(map.getLayer('b3d'))map.removeLayer('b3d');map.easeTo({pitch:0});}};
 document.getElementById('fit').onclick=function(){fit(true);};
-function fit(force){if(!people.length)return;if(fitted&&!force)return;fitted=true;
+function fit(force){if(!map||!people.length)return;if(fitted&&!force)return;fitted=true;
  if(people.length===1){map.easeTo({center:[people[0].lng,people[0].lat],zoom:16});return;}
- var b=new maplibre.LngLatBounds();people.forEach(function(p){b.extend([p.lng,p.lat]);});
+ var b=new maplibregl.LngLatBounds();people.forEach(function(p){b.extend([p.lng,p.lat]);});
  map.fitBounds(b,{padding:70,maxZoom:16});}
-window.setPeople=function(list){people=list;var seen={};
- list.forEach(function(p){seen[p.id]=1;var m=markers[p.id];
+function draw(){if(!map)return;var seen={};
+ people.forEach(function(p){seen[p.id]=1;var m=markers[p.id];
   if(!m){var el=document.createElement('div');el.style.position='relative';
-   el.innerHTML='<div class="pin"></div><div class="lbl"></div>';m=markers[p.id]=new maplibre.Marker({element:el}).setLngLat([p.lng,p.lat]).addTo(map);}
+   el.innerHTML='<div class="pin"></div><div class="lbl"></div>';m=markers[p.id]=new maplibregl.Marker({element:el}).setLngLat([p.lng,p.lat]).addTo(map);}
   var el=m.getElement(),pin=el.firstChild;pin.className='pin'+(p.me?' me':'');
   pin.style.backgroundColor=p.color;pin.style.backgroundImage=p.avatar?'url('+p.avatar+')':'';
   pin.textContent=p.avatar?'':p.name.slice(0,1).toUpperCase();el.lastChild.textContent=p.me?'Én':p.name;
   m.setLngLat([p.lng,p.lat]);});
  Object.keys(markers).forEach(function(k){if(!seen[k]){markers[k].remove();delete markers[k];}});
- fit(false);};
+ fit(false);}
+window.setPeople=function(list){people=list;draw();};
+function start(){
+ if(!window.maplibregl){document.getElementById('map').innerHTML='<p style="color:#fff;font:15px system-ui;padding:40px;text-align:center">A térkép nem töltődött be. Ellenőrizd az internetet.</p>';return;}
+ map=new maplibregl.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});
+ map.on('style.load',function(){if(d3)add3d();});
+ window.__map=map;draw();}
+// map library: unpkg first, the app's own copy on GitHub Pages if that fails
+if(window.maplibregl)start();else{var s=document.createElement('script');s.src='${FALLBACK}/maplibre-gl.js';s.onload=start;s.onerror=start;document.head.appendChild(s);}
 </script></body></html>`;
 }
 

@@ -44,7 +44,19 @@ const server = http.createServer((req, res) => {
     ok(await p.evaluate(() => !!window.__map.getLayer('s')), 'satellite button works');
     await p.click('#sat'); await p.click('#d3'); await p.waitForTimeout(800);
     ok(await p.evaluate(() => !!window.__map.getLayer('b3d')), '3D button works');
+    const msg = await p.evaluate(() => getComputedStyle(document.getElementById('msg')).display === 'none' ? '' : document.getElementById('msg').textContent);
+    ok(!msg, 'no problem message on a working map' + (msg ? ': ' + msg : ''));
     ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+    await p.close();
+  }
+  if (!process.env.REAL_MAP) {
+    console.log('Map page (style unreachable)');
+    const p = await browser.newPage({ viewport: { width: 390, height: 300 } });
+    await p.route(/^https?:\/\/(?!localhost)/, (route) => route.fulfill({ status: 404, body: '' }));
+    await p.goto(base + '/map-cdn.html');
+    await p.waitForFunction(() => getComputedStyle(document.getElementById('msg')).display !== 'none', null, { timeout: 15000 }).catch(() => {});
+    const why = await p.textContent('#msg');
+    ok(/nem töltődött be/.test(why), 'the family sees why the map is missing: ' + why);
     await p.close();
   }
   await browser.close(); server.close();

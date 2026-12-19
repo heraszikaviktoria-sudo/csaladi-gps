@@ -1,6 +1,6 @@
 // Real map (OpenStreetMap data via OpenFreeMap, Esri satellite) inside a WebView.
 // Needs no API key, so it works on Android without Google Maps.
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { WebView as RNWebView } from 'react-native-webview';
 
@@ -25,7 +25,7 @@ const MAPLIBRE = 'https://unpkg.com/maplibre-gl@5.24.2/dist';
 const FALLBACK = 'https://heraszikaviktoria-sudo.github.io/csaladi-gps/vendor';
 
 function html(accent: string) {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
 <script src="${MAPLIBRE}/maplibre-gl.js" onerror="void 0"></script>
 <style>
@@ -39,12 +39,21 @@ html,body,#map{margin:0;height:100%;background:#0B0B0C}
 #ctl button{width:44px;height:44px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(20,16,14,.7);
  color:#fff;font:800 13px system-ui;backdrop-filter:blur(10px)}
 #ctl button.on{background:${accent}}
-</style></head><body><div id="map"></div>
+#msg{position:absolute;left:12px;right:12px;bottom:12px;display:none;background:rgba(14,12,11,.88);color:#fff;
+ font:600 14px system-ui;padding:10px 12px;border-radius:12px;text-align:center}
+#msg small{display:block;margin-top:4px;color:#bbb;font:400 11px system-ui;word-break:break-word}
+</style></head><body><div id="map"></div><div id="msg"></div>
 <div id="ctl"><button id="sat">Műh.</button><button id="d3">3D</button><button id="fit">◎</button></div>
 <script>
 var DARK='https://tiles.openfreemap.org/styles/dark';
 var SAT={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri'}},layers:[{id:'s',type:'raster',source:'s'}]};
 var map=null,markers={},people=[],sat=false,d3=false,fitted=false;
+// Visible problem report: tells the family what is wrong, and the small line helps fixing it from a screenshot.
+function say(text,detail){var m=document.getElementById('msg');m.innerHTML='';m.appendChild(document.createTextNode(text));
+ if(detail){var d=document.createElement('small');d.textContent=String(detail).slice(0,200);m.appendChild(d);}m.style.display='block';}
+function hush(){document.getElementById('msg').style.display='none';}
+window.onerror=function(msg,src,line){say('A térkép hibába futott.',msg+' @'+line+' · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));};
+function webgl(){try{var c=document.createElement('canvas');return !!(c.getContext('webgl2')||c.getContext('webgl'));}catch(e){return false;}}
 function add3d(){if(!map||sat||!map.getSource('openmaptiles')||map.getLayer('b3d'))return;
  map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,
  paint:{'fill-extrusion-color':'#3A2A22','fill-extrusion-height':['coalesce',['get','render_height'],8],
@@ -69,9 +78,13 @@ function draw(){if(!map)return;var seen={};
  fit(false);}
 window.setPeople=function(list){people=list;draw();};
 function start(){
- if(!window.maplibregl){document.getElementById('map').innerHTML='<p style="color:#fff;font:15px system-ui;padding:40px;text-align:center">A térkép nem töltődött be. Ellenőrizd az internetet.</p>';return;}
- map=new maplibregl.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});
- map.on('style.load',function(){if(d3)add3d();});
+ if(!window.maplibregl){say('A térkép nem töltődött be. Ellenőrizd az internetet.','maplibre-gl.js');return;}
+ if(!webgl()){say('Ez a telefon nem tud 3D-s térképet rajzolni. Frissítsd az „Android System WebView” alkalmazást a Play Áruházban.','WebGL nem érhető el · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));return;}
+ try{map=new maplibregl.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});}
+ catch(e){say('A térkép nem indult el.',(e&&e.message)+' · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));return;}
+ map.on('style.load',function(){hush();if(d3)add3d();});
+ map.on('error',function(e){var t=(e&&e.error&&e.error.message)||'';if(!map.isStyleLoaded()&&t.indexOf('/styles/')>=0)say('A térkép nem töltődött be. Ellenőrizd az internetet.',e&&e.error&&e.error.message);});
+ setTimeout(function(){if(!map.isStyleLoaded())say('A térkép lassan töltődik. Ellenőrizd az internetet.','style timeout');},20000);
  window.__map=map;draw();}
 // map library: unpkg first, the app's own copy on GitHub Pages if that fails
 if(window.maplibregl)start();else{var s=document.createElement('script');s.src='${FALLBACK}/maplibre-gl.js';s.onload=start;s.onerror=start;document.head.appendChild(s);}
@@ -80,6 +93,8 @@ if(window.maplibregl)start();else{var s=document.createElement('script');s.src='
 
 export default function FamilyMap({ people, accent, height }: Props) {
   const ref = useRef<WebViewHandle>(null);
+  // Android may kill the WebView's renderer in the background; a new key reloads the map.
+  const [reloads, setReloads] = useState(0);
   const source = useMemo(() => ({ html: html(accent), baseUrl: 'https://localhost/' }), [accent]);
   const payload = JSON.stringify(people);
 
@@ -90,10 +105,13 @@ export default function FamilyMap({ people, accent, height }: Props) {
   return (
     <View style={[styles.wrap, { height }]}>
       <WebView
+        key={reloads}
         ref={ref}
         source={source}
         originWhitelist={['*']}
         javaScriptEnabled
+        domStorageEnabled
+        onRenderProcessGone={() => setReloads((n) => n + 1)}
         onLoadEnd={() => ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`)}
         style={styles.web}
       />

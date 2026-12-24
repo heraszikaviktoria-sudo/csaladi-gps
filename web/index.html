@@ -132,7 +132,11 @@
   .switch span { width:26px; height:26px; border-radius:13px; background:#fff; }
   input[type=time] { width:auto; padding:8px; font-size:16px; color-scheme:dark; }
   /* map pins */
-  .pinwrap { position:relative; width:44px; height:52px; }
+  /* no "position" here: the map library's own absolute positioning must win, or the pins slide off their place */
+  .pinwrap { width:44px; height:52px; z-index:1; }
+  .placelbl { z-index:0; pointer-events:none; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:3px 9px; border-radius:11px;
+    background:rgba(var(--tint),.88); color:var(--ink); border:1px solid var(--acc); font-weight:700; font-size:12px; }
+  #map.far .placelbl { display:none; }
   .pin { position:absolute; left:2px; top:0; width:40px; height:40px; border-radius:20px 20px 20px 4px; transform:rotate(-45deg);
     border:3px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.4); }
   .pin span { display:flex; width:100%; height:100%; align-items:center; justify-content:center; transform:rotate(45deg); color:#fff; font-weight:800; font-size:16px; }
@@ -233,12 +237,18 @@
       <div id="timeline"></div>
     </div>
     <div id="tab-places" class="tab hidden">
-      <div id="placeList"></div>
       <div id="placeAdd">
-        <div class="row" style="margin-top:10px"><input id="placeQuery" placeholder="Cím vagy hely, pl. Bartók Béla út 10, Szeged" aria-label="Cím keresése"><button class="chip" id="placeSearch">Keresés</button></div>
+        <b>Új hely címmel</b>
+        <div class="row" style="margin-top:8px"><input id="placeQuery" placeholder="Cím vagy hely, pl. Kárász utca 5, Szeged" aria-label="Cím keresése"><button class="chip" id="placeSearch">Keresés</button></div>
         <div id="placeResults"></div>
+        <div id="placeNew" class="card hidden">
+          <div id="placeAddr" class="muted"></div>
+          <div class="row" style="margin-top:8px"><input id="placeName" maxlength="40" placeholder="Mi legyen a neve? pl. Mama" aria-label="A hely neve"><button class="chip" id="placeSave">Mentés</button></div>
+          <button class="small" id="placeCancel">Mégse</button>
+        </div>
         <div class="familyActions"><button id="placeHere">+ Ahol most vagyok</button><button id="addPlace">+ Kijelölöm a térképen</button></div>
       </div>
+      <div id="placeList" style="margin-top:10px"></div>
       <button id="pushBtn" class="btn sec hidden">Értesítések bekapcsolása ezen a telefonon</button>
       <div id="pushInfo" class="muted" style="text-align:center;margin-top:8px"></div>
     </div>

@@ -190,12 +190,15 @@
   function initMap() {
     map = new maplibregl.Map({ container: 'map', style: STYLES[view], center: [19.0402, 47.4979], zoom: 7, maxPitch: 70, attributionControl: { compact: true } });
     map.on('style.load', addOverlays);
+    // place names would pile up on a zoomed-out map
+    const far = () => map.getContainer().classList.toggle('far', map.getZoom() < 11);
+    map.on('zoom', far); far();
     if (window.CSALADI_GPS_DEMO) window.__map = map;   // for the automated UI test
     map.on('click', (e) => {
       if (!picking) return;
       picking = false;
       $('pickHint').classList.add('hidden');
-      createPlace(e.lngLat.lat, e.lngLat.lng);
+      createPlace(e.lngLat.lat, e.lngLat.lng, 'Kijelölve a térképen');
     });
   }
   function addOverlays() {
@@ -262,7 +265,7 @@
     }
     fitAll(true);
   };
-  $('addPlaceFab').onclick = () => { setTab('places'); setExpanded(false); startPicking(); };
+  $('addPlaceFab').onclick = () => { setTab('places'); setExpanded(true); $('tab-places').scrollTop = 0; if (me && me.role === 'parent') $('placeQuery').focus(); };
 
   function fitAll(force) {
     const pts = members.map((m) => locations[m.user_id]).filter((l) => l && l.sharing).map((l) => [l.longitude, l.latitude]);
@@ -354,6 +357,18 @@
       features: places.map((p) => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [circle(p.latitude, p.longitude, p.radius)] } })),
     });
   }
+  // the name of each saved place, under its centre (family pins stand above it)
+  let placeMarkers = [];
+  function drawPlaceNames() {
+    if (!map) return;
+    placeMarkers.forEach((m) => m.remove());
+    placeMarkers = places.map((p) => {
+      const el = document.createElement('div');
+      el.className = 'placelbl';
+      el.textContent = p.name;
+      return new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, 6] }).setLngLat([p.longitude, p.latitude]).addTo(map);
+    });
+  }
   function focusMember(uid) {
     const l = locations[uid];
     if (!l || !l.sharing) return;
@@ -423,7 +438,7 @@
     if (channel) sb.removeChannel(channel);
     channel = null; me = null; detailId = null;
     members = []; locations = {}; places = []; presence = []; family = null; fitted = false;
-    if (map) { drawMarkers(); drawAccuracy(); drawPlaces(); clearRoute(); }
+    if (map) { drawMarkers(); drawAccuracy(); drawPlaces(); drawPlaceNames(); clearRoute(); }
     showOnboard();
     $('onboardNote').textContent = note || '';
     $('onboardNote').classList.toggle('hidden', !note);
@@ -456,7 +471,7 @@
       me = mine;
     }
     if (l.data) { locations = {}; l.data.forEach((x) => (locations[x.user_id] = x)); }
-    if (p.data) places = p.data;
+    if (p.data) { places = p.data; drawPlaceNames(); }
     if (pr.data) presence = pr.data;
     if (f.data) { family = f.data; $('fname').textContent = f.data.name; }
     renderAll();
@@ -884,7 +899,7 @@
     if (!places.length) { $('placeList').innerHTML = '<p class="muted" style="text-align:center;padding:12px">Még nincs hely. Adj hozzá pl. Otthon, Iskola, Mama.</p>'; return; }
     $('placeList').innerHTML = places.map((p) =>
       '<div class="place" data-id="' + p.id + '"><div class="row"><div class="pn">' + esc(p.name) + '</div>' +
-      (parent ? '<button class="small" data-del="' + p.id + '">Törlés</button>' : '') + '</div>' +
+      (parent ? '<span><button class="small" data-ren="' + p.id + '">Átnevezés</button><button class="small" data-del="' + p.id + '">Törlés</button></span>' : '') + '</div>' +
       '<div class="toggles">' +
       '<label><input type="checkbox" data-f="notify_arrive"' + (p.notify_arrive ? ' checked' : '') + (parent ? '' : ' disabled') + '> Érkezéskor</label>' +
       '<label><input type="checkbox" data-f="notify_leave"' + (p.notify_leave ? ' checked' : '') + (parent ? '' : ' disabled') + '> Induláskor</label>' +
@@ -906,6 +921,16 @@
       if (p && confirm('Törlöd ezt a helyet: ' + p.name + '?')) { await sb.from('places').delete().eq('id', p.id); load(); }
       return;
     }
+    const ren = e.target.closest('[data-ren]');
+    if (ren) {
+      const p = places.find((x) => x.id === ren.dataset.ren);
+      const name = ((p && prompt('Mi legyen a hely új neve?', p.name)) || '').trim().slice(0, 40);
+      if (!name || name === p.name) return;
+      const { error } = await sb.from('places').update({ name }).eq('id', p.id);
+      if (error) alert('Nem sikerült menteni.');
+      load();
+      return;
+    }
     const row = e.target.closest('.place');
     if (row && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
       const p = places.find((x) => x.id === row.dataset.id);
@@ -913,17 +938,20 @@
     }
   };
   // address search: OpenStreetMap's free geocoder (Nominatim), Photon as a fallback
+  // was a house number typed? (postcodes and "11. kerület" are not house numbers)
+  const wantsHouse = (q) => /(^|[^\d])\d{1,3}([^\d]|$)/.test(q.replace(/\d+\.?\s*ker/gi, ''));
   async function geocode(q) {
+    const house = wantsHouse(q);
     try {
-      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=hu&countrycodes=hu&q=' + encodeURIComponent(q));
-      if (r.ok) { const j = await r.json(); if (j.length) return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, name: x.name || q })); }
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=hu&countrycodes=hu&q=' + encodeURIComponent(q));
+      if (r.ok) { const j = await r.json(); if (j.length) return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, name: x.category === 'highway' ? '' : x.name || '', street: house && x.category === 'highway' })); }
     } catch (e) {}
     try {
       const r = await fetch('https://photon.komoot.io/api/?limit=5&lang=de&q=' + encodeURIComponent(q));
       const j = await r.json();
       return (j.features || []).map((f) => {
         const p = f.properties;
-        return { label: [p.name, p.street && (p.street + (p.housenumber ? ' ' + p.housenumber : '')), p.city].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: p.name || q };
+        return { label: [p.name, p.street && (p.street + (p.housenumber ? ' ' + p.housenumber : '')), p.city].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: p.osm_key === 'highway' ? '' : p.name || '', street: house && p.osm_key === 'highway' };
       });
     } catch (e) { return null; }
   }
@@ -931,10 +959,11 @@
   async function searchPlaces() {
     const q = $('placeQuery').value.trim();
     if (q.length < 3) return toast('Írj be egy címet vagy helynevet.');
+    closeNewPlace(); $('placeQuery').blur(); setExpanded(true);
     $('placeResults').innerHTML = '<p class="muted">Keresés…</p>';
-    placeHits = (DEMO ? [{ label: q + ' (minta találat), Budapest', lat: 47.505, lng: 19.06, name: q }] : await geocode(q)) || [];
+    placeHits = (DEMO ? [{ label: q + ' (minta találat), Budapest', lat: 47.505, lng: 19.06, name: '', street: wantsHouse(q) && /nincs/.test(q) }] : await geocode(q)) || [];
     $('placeResults').innerHTML = placeHits.length
-      ? placeHits.map((h, i) => '<button class="result" data-hit="' + i + '">' + esc(h.label) + '</button>').join('')
+      ? placeHits.map((h, i) => '<button class="result" data-hit="' + i + '">' + esc(h.label) + (h.street ? '<div class="muted">A házszámot nem találom, ez csak az utca.</div>' : '') + '</button>').join('')
       : '<p class="muted">Nincs találat. Próbáld pontosabban, településsel együtt.</p>';
   }
   $('placeSearch').onclick = searchPlaces;
@@ -944,27 +973,47 @@
     if (!b) return;
     const h = placeHits[+b.dataset.hit];
     $('placeResults').innerHTML = ''; $('placeQuery').value = '';
-    map.easeTo({ center: [h.lng, h.lat], zoom: 16 });
-    createPlace(h.lat, h.lng, h.name);
+    createPlace(h.lat, h.lng, h.label, h.name);
   };
   $('placeHere').onclick = () => {
     const mine = me && locations[me.user_id];
-    if (mine && mine.sharing && minsSince(mine.updated_at) < 10) return createPlace(mine.latitude, mine.longitude);
+    if (mine && mine.sharing && minsSince(mine.updated_at) < 10) return createPlace(mine.latitude, mine.longitude, 'Ahol most vagyok');
     if (!navigator.geolocation) return toast('Nem érem el a helyzeted.');
     toast('Helyzeted keresése…', 3000);
-    navigator.geolocation.getCurrentPosition((pos) => createPlace(pos.coords.latitude, pos.coords.longitude),
+    navigator.geolocation.getCurrentPosition((pos) => createPlace(pos.coords.latitude, pos.coords.longitude, 'Ahol most vagyok'),
       () => toast('Nem sikerült meghatározni a helyzeted.'), { enableHighAccuracy: true, timeout: 20000 });
   };
-  function startPicking() { picking = true; $('pickHint').classList.remove('hidden'); }
+  function startPicking() { closeNewPlace(); picking = true; $('pickHint').classList.remove('hidden'); }
   $('addPlace').onclick = () => { setExpanded(false); startPicking(); };
-  async function createPlace(lat, lng, suggested) {
-    const name = (prompt('Mi legyen a hely neve? (pl. Otthon, Iskola, Mama)', suggested || '') || '').trim();
-    if (!name) return;
-    const { error } = await sb.from('places').insert({ name: name.slice(0, 40), latitude: lat, longitude: lng, radius: 150, notify_arrive: true, notify_leave: true });
-    if (error) alert('Nem sikerült menteni.');
-    else toast(name + ' elmentve. Lent külön kapcsolhatod az érkezés és az indulás értesítőt.', 6000);
+  // the chosen spot waits here until it gets a name
+  let newPlace = null;
+  function createPlace(lat, lng, label, suggested) {
+    newPlace = { lat, lng };
+    if (tab !== 'places') setTab('places');
+    setExpanded(true);
+    $('placeAddr').textContent = label;
+    $('placeName').value = (suggested || '').slice(0, 40);
+    $('placeNew').classList.remove('hidden');
+    $('tab-places').scrollTop = 0;
+    $('placeName').focus();
+  }
+  function closeNewPlace() { newPlace = null; $('placeNew').classList.add('hidden'); $('placeName').blur(); }
+  async function savePlace() {
+    const at = newPlace, name = $('placeName').value.trim();
+    if (!at) return;
+    if (!name) return toast('Írd be a hely nevét, pl. Mama.');
+    newPlace = null;   // a second tap must not save it twice
+    const { error } = await sb.from('places').insert({ name, latitude: at.lat, longitude: at.lng, radius: 150, notify_arrive: true, notify_leave: true });
+    if (error) { newPlace = at; return toast('Nem sikerült menteni. Próbáld újra.'); }
+    closeNewPlace();
+    setExpanded(false);
+    map.easeTo({ center: [at.lng, at.lat], zoom: 16, padding: { top: 100, bottom: sheetHeight(), left: 0, right: 0 } });
+    toast(name + ' elmentve. Lent külön kapcsolhatod az érkezés és az indulás értesítőt.', 6000);
     load();
   }
+  $('placeSave').onclick = savePlace;
+  $('placeCancel').onclick = closeNewPlace;
+  $('placeName').onkeydown = (e) => { if (e.key === 'Enter') savePlace(); };
 
   // ---------- push notifications ----------
   function b64ToBytes(b64) {

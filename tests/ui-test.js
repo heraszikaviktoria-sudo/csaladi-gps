@@ -104,17 +104,28 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     ok(await page.isVisible('#tab-' + t), 'tab ' + t + ' opens');
   }
   await page.click('#locate'); ok(true, 'locate button');
-  await page.click('#addPlaceFab');
-  ok(await page.isVisible('#pickHint'), 'add place shows the hint');
+  await page.click('#addPlaceFab'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => document.activeElement.id === 'placeQuery'), '+ button opens the address box, ready to type');
+  await page.click('#addPlace');
+  ok(await page.isVisible('#pickHint'), 'picking on the map shows the hint');
+  await page.waitForTimeout(400);
   await page.mouse.click(200, 300);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(400);
+  ok(await page.isVisible('#placeName'), 'a tap on the map asks for the name');
+  await page.click('#placeCancel');
+  ok(!(await page.isVisible('#placeNew')), 'and it can be cancelled');
   await page.click('#settingsBtn');
   ok(await page.isVisible('#tab-family'), 'settings opens the family tab');
 
   console.log('Places by address');
   const asked = [];
   let answer = () => true;
-  page.on('dialog', (d) => { asked.push(d.message()); return answer(d.message()) ? d.accept(d.message().includes('neve?') ? 'Edzés' : undefined) : d.dismiss(); });
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    if (!answer(d.message())) return d.dismiss();
+    if (d.message().includes('új neve')) return d.accept('Mama háza');
+    return d.accept();
+  });
   await page.click('#tabs button[data-tab="places"]');
   await page.fill('#placeQuery', 'Bartók Béla út 10');
   await page.click('#placeSearch');
@@ -122,12 +133,26 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(true, 'address search lists results');
   const before = await page.$$eval('#placeList .place', (x) => x.length);
   await page.click('[data-hit]'); await page.waitForTimeout(400);
+  ok(/Bartók/.test(await page.textContent('#placeAddr')) && (await page.inputValue('#placeName')) === '', 'shows the chosen address with an empty name box');
+  await page.click('#placeSave'); await page.waitForTimeout(200);
+  ok((await page.$$eval('#placeList .place', (x) => x.length)) === before, 'nothing is saved without a name');
+  await page.fill('#placeName', 'Edzés'); await page.click('#placeSave'); await page.waitForTimeout(400);
   ok((await page.$$eval('#placeList .place', (x) => x.length)) === before + 1, 'place added from the address');
+  const placeNames = () => page.$$eval('.placelbl', (x) => x.map((e) => e.textContent));
+  ok((await placeNames()).includes('Edzés'), 'the name is on the map');
+  await page.click('#placeList .place:last-child [data-ren]'); await page.waitForTimeout(400);
+  ok((await page.textContent('#placeList .place:last-child .pn')) === 'Mama háza' && (await placeNames()).includes('Mama háza') && !(await placeNames()).includes('Edzés'), 'place renamed in the list and on the map');
+  await page.fill('#placeQuery', 'Bartók Béla út 10, nincs'); await page.click('#placeSearch'); await page.waitForSelector('[data-hit]');
+  ok(/házszámot nem találom/.test(await page.textContent('[data-hit]')), 'tells when only the street was found');
+  await page.fill('#placeQuery', '');
+  const off = await page.evaluate(() => [...document.querySelectorAll('.pinwrap')].map((e) => [getComputedStyle(e).position, e.offsetLeft, e.offsetTop].join()));
+  ok(off.length === 3 && off.every((x) => x === 'absolute,0,0'), 'family pins stand exactly where the people are');
   const last = '#placeList .place:last-child';
   ok(await page.$eval(last + ' [data-f="notify_arrive"]', (e) => e.checked) && await page.$eval(last + ' [data-f="notify_leave"]', (e) => e.checked), 'arrive and leave alerts start switched on');
   await page.click(last + ' [data-f="notify_leave"]'); await page.waitForTimeout(300);
   ok(!(await page.$eval(last + ' [data-f="notify_leave"]', (e) => e.checked)), 'leave alert can be switched off on its own');
   await page.click('#placeHere'); await page.waitForTimeout(400);
+  await page.fill('#placeName', 'Itt'); await page.press('#placeName', 'Enter'); await page.waitForTimeout(400);
   ok((await page.$$eval('#placeList .place', (x) => x.length)) === before + 2, 'place added where I am now');
   await page.click('#tabs button[data-tab="family"]');
 

@@ -19,7 +19,9 @@ export type MapPerson = {
   me: boolean;
 };
 
-type Props = { people: MapPerson[]; accent: string; light: boolean; onToggleLight: () => void; height: number };
+export type MapPlace = { id: string; name: string; lat: number; lng: number; radius: number };
+
+type Props = { people: MapPerson[]; places: MapPlace[]; accent: string; light: boolean; onToggleLight: () => void; height: number };
 
 const MAPLIBRE = 'https://unpkg.com/maplibre-gl@5.24.2/dist';
 const FALLBACK = 'https://heraszikaviktoria-sudo.github.io/csaladi-gps/vendor';
@@ -27,7 +29,7 @@ const FALLBACK = 'https://heraszikaviktoria-sudo.github.io/csaladi-gps/vendor';
 // Inside this template a backslash must be doubled: a single one disappears from the page's script.
 function html(accent: string, light: boolean) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
+<link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css" onerror="this.onerror=null;this.href='${FALLBACK}/maplibre-gl.css'">
 <script src="${MAPLIBRE}/maplibre-gl.js" onerror="void 0"></script>
 <style>
 html,body,#map{margin:0;height:100%;background:${light ? '#F2EFEA' : '#0B0B0C'}}
@@ -36,6 +38,10 @@ html,body,#map{margin:0;height:100%;background:${light ? '#F2EFEA' : '#0B0B0C'}}
 .pin.me{border-color:${accent}}
 .lbl{position:absolute;top:42px;left:50%;transform:translateX(-50%);white-space:nowrap;background:rgba(14,12,11,.8);
  color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:10px}
+.pinwrap{z-index:1}
+.place{z-index:0;pointer-events:none;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 9px;border-radius:11px;
+ background:${light ? 'rgba(255,255,255,.92)' : 'rgba(14,12,11,.88)'};color:${light ? '#1C1917' : '#fff'};border:1px solid ${accent};font:700 12px system-ui}
+#map.far .place{display:none}
 #ctl{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:8px}
 #ctl button{width:44px;height:44px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(20,16,14,.7);
  color:#fff;font:800 13px system-ui;backdrop-filter:blur(10px)}
@@ -48,7 +54,7 @@ html,body,#map{margin:0;height:100%;background:${light ? '#F2EFEA' : '#0B0B0C'}}
 <script>
 var STREET='https://tiles.openfreemap.org/styles/${light ? 'liberty' : 'dark'}';
 var SAT={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri'}},layers:[{id:'s',type:'raster',source:'s'}]};
-var map=null,markers={},people=[],sat=false,d3=false,fitted=false,ready=false;
+var map=null,markers={},people=[],places=[],placeMarkers=[],sat=false,d3=false,fitted=false,ready=false;
 // Visible problem report: tells the family what is wrong, and the small line helps fixing it from a screenshot.
 function say(text,detail){var m=document.getElementById('msg');m.innerHTML='';m.appendChild(document.createTextNode(text));
  if(detail){var d=document.createElement('small');d.textContent=String(detail).slice(0,200);m.appendChild(d);}m.style.display='block';}
@@ -70,7 +76,7 @@ function fit(force){if(!map||!people.length)return;if(fitted&&!force)return;fitt
  map.fitBounds(b,{padding:70,maxZoom:16});}
 function draw(){if(!map)return;var seen={};
  people.forEach(function(p){seen[p.id]=1;var m=markers[p.id];
-  if(!m){var el=document.createElement('div');el.style.position='relative';
+  if(!m){var el=document.createElement('div');el.className='pinwrap';
    el.innerHTML='<div class="pin"></div><div class="lbl"></div>';m=markers[p.id]=new maplibregl.Marker({element:el}).setLngLat([p.lng,p.lat]).addTo(map);}
   var el=m.getElement(),pin=el.firstChild;pin.className='pin'+(p.me?' me':'');
   pin.style.backgroundColor=p.color;pin.style.backgroundImage=p.avatar?'url('+p.avatar+')':'';
@@ -79,30 +85,49 @@ function draw(){if(!map)return;var seen={};
  Object.keys(markers).forEach(function(k){if(!seen[k]){markers[k].remove();delete markers[k];}});
  fit(false);}
 window.setPeople=function(list){people=list;draw();};
+// saved places: a circle with the name above its centre (the family's own names are below their pins)
+function circle(p){var a=[],i,t,k=111320;for(i=0;i<=48;i++){t=i/48*2*Math.PI;a.push([p.lng+p.radius*Math.cos(t)/(k*Math.cos(p.lat*Math.PI/180)),p.lat+p.radius*Math.sin(t)/k]);}return a;}
+function drawCircles(){if(!map||!ready)return;
+ var data={type:'FeatureCollection',features:places.map(function(p){return {type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[circle(p)]}};})};
+ if(map.getSource('places')){map.getSource('places').setData(data);return;}
+ map.addSource('places',{type:'geojson',data:data});
+ map.addLayer({id:'places-fill',type:'fill',source:'places',paint:{'fill-color':'${accent}','fill-opacity':.14}});
+ map.addLayer({id:'places-line',type:'line',source:'places',paint:{'line-color':'${accent}','line-width':2,'line-dasharray':[2,2]}});}
+function drawPlaces(){if(!map)return;placeMarkers.forEach(function(m){m.remove();});
+ placeMarkers=places.map(function(p){var el=document.createElement('div');el.className='place';el.textContent=p.name;
+  return new maplibregl.Marker({element:el,anchor:'bottom',offset:[0,-26]}).setLngLat([p.lng,p.lat]).addTo(map);});
+ drawCircles();}
+window.setPlaces=function(list){places=list;drawPlaces();};
+function far(){document.getElementById('map').classList.toggle('far',map.getZoom()<11);}
 function start(){
  if(!window.maplibregl){say('A térkép nem töltődött be. Ellenőrizd az internetet.','maplibre-gl.js');return;}
  if(!webgl()){say('Ez a telefon nem tud 3D-s térképet rajzolni. Frissítsd az „Android System WebView” alkalmazást a Play Áruházban.','WebGL nem érhető el · '+navigator.userAgent.replace(/^.*Chrome\\//,'Chrome '));return;}
  try{map=new maplibregl.Map({container:'map',style:STREET,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});}
  catch(e){say('A térkép nem indult el.',(e&&e.message)+' · '+navigator.userAgent.replace(/^.*Chrome\\//,'Chrome '));return;}
- map.on('style.load',function(){ready=true;hush();if(d3)add3d();});
+ map.on('style.load',function(){ready=true;hush();if(d3)add3d();drawCircles();});
+ map.on('zoom',far);far();
  map.on('error',function(e){var t=(e&&e.error&&e.error.message)||'';if(!map.isStyleLoaded()&&t.indexOf('/styles/')>=0)say('A térkép nem töltődött be. Ellenőrizd az internetet.',e&&e.error&&e.error.message);});
  setTimeout(function(){if(!ready)say('A térkép lassan töltődik. Ellenőrizd az internetet.','style timeout');},20000);
- window.__map=map;draw();}
+ window.__map=map;draw();drawPlaces();}
 // map library: unpkg first, the app's own copy on GitHub Pages if that fails
 if(window.maplibregl)start();else{var s=document.createElement('script');s.src='${FALLBACK}/maplibre-gl.js';s.onload=start;s.onerror=start;document.head.appendChild(s);}
 </script></body></html>`;
 }
 
-export default function FamilyMap({ people, accent, light, onToggleLight, height }: Props) {
+export default function FamilyMap({ people, places, accent, light, onToggleLight, height }: Props) {
   const ref = useRef<WebViewHandle>(null);
   // Android may kill the WebView's renderer in the background; a new key reloads the map.
   const [reloads, setReloads] = useState(0);
   const source = useMemo(() => ({ html: html(accent, light), baseUrl: 'https://localhost/' }), [accent, light]);
   const payload = JSON.stringify(people);
+  const placesPayload = JSON.stringify(places);
 
   useEffect(() => {
     ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`);
   }, [payload]);
+  useEffect(() => {
+    ref.current?.injectJavaScript(`window.setPlaces && window.setPlaces(${placesPayload}); true;`);
+  }, [placesPayload]);
 
   return (
     <View style={[styles.wrap, { height, backgroundColor: light ? '#F2EFEA' : '#0B0B0C' }]}>
@@ -115,7 +140,7 @@ export default function FamilyMap({ people, accent, light, onToggleLight, height
         domStorageEnabled
         onRenderProcessGone={() => setReloads((n) => n + 1)}
         onMessage={(e: { nativeEvent: { data: string } }) => { if (e.nativeEvent.data === 'mode') onToggleLight(); }}
-        onLoadEnd={() => ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`)}
+        onLoadEnd={() => ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); window.setPlaces && window.setPlaces(${placesPayload}); true;`)}
         style={[styles.web, { backgroundColor: light ? '#F2EFEA' : '#0B0B0C' }]}
       />
     </View>

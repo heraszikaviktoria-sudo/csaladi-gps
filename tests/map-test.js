@@ -40,7 +40,14 @@ const server = http.createServer((req, res) => {
       { id: 'a', name: 'Anya', color: '#9B5DE5', lat: 47.5, lng: 19.04, accuracy: 10, avatar: null, me: true },
       { id: 'b', name: 'Gyerek', color: '#3A86FF', lat: 47.51, lng: 19.05, accuracy: 10, avatar: null, me: false },
     ]));
-    await p.waitForTimeout(500);
+    await p.evaluate(() => window.setPlaces([{ id: 'm', name: 'Mama', lat: 47.505, lng: 19.045, radius: 150 }]));
+    await p.waitForTimeout(1500);
+    const off = await p.evaluate(() => people.map((q) => {
+      const at = window.__map.project([q.lng, q.lat]), r = markers[q.id].getElement().querySelector('.pin').getBoundingClientRect();
+      return Math.round(Math.hypot(r.x + r.width / 2 - at.x, r.y + r.height / 2 - at.y));
+    }));
+    ok(off.every((d) => d <= 2), 'pins stand exactly where the people are (off by ' + off.join(', ') + ' px)');
+    ok((await p.$$eval('.place', (x) => x.map((e) => e.textContent).join())) === 'Mama' && await p.evaluate(() => !!window.__map.getLayer('places-fill')), 'saved place has its name and circle');
     if (!process.env.REAL_MAP) ok(styles[0] === (which === 'light' ? 'liberty' : 'dark'), 'street map colours: ' + styles[0]);
     await p.evaluate(() => { window.ReactNativeWebView = { postMessage: (m) => { window.__sent = m; } }; });
     await p.click('#mode');
@@ -48,6 +55,7 @@ const server = http.createServer((req, res) => {
     ok((await p.$$('.pin')).length === 2, 'both family members are on the map');
     await p.click('#sat'); await p.waitForTimeout(800);
     ok(await p.evaluate(() => !!window.__map.getLayer('s')), 'satellite button works');
+    ok(await p.evaluate(() => !!window.__map.getLayer('places-fill')), 'place circles stay on the satellite map');
     await p.click('#sat'); await p.click('#d3'); await p.waitForTimeout(800);
     ok(await p.evaluate(() => !!window.__map.getLayer('b3d')), '3D button works');
     const msg = await p.evaluate(() => getComputedStyle(document.getElementById('msg')).display === 'none' ? '' : document.getElementById('msg').textContent);

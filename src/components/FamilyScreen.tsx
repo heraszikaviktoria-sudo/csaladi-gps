@@ -20,7 +20,7 @@ import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
 import { checkFamilyEvents, checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
 import { pickAndUploadAvatar } from '../lib/profile';
 import FamilyMap from './FamilyMap';
-import PlacesSection from './PlacesSection';
+import PlacesSection, { type Place } from './PlacesSection';
 import { clearOutbox, flush as flushOutbox } from '../lib/outbox';
 import { isStillMember, Member, MemberLocation, supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -44,9 +44,15 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const [shareLoaded, setShareLoaded] = useState(false);
   const [ownText, setOwnText] = useState('');
   const [, tick] = useState(0);
+  const [places, setPlaces] = useState<Place[]>([]);
   const leaving = useRef(false);
 
   const myself = members.find((m) => m.user_id === me.user_id) ?? me;
+
+  const loadPlaces = useCallback(async () => {
+    const { data } = await supabase.from('places').select('*').order('created_at');
+    if (data) setPlaces(data as Place[]);
+  }, []);
 
   const load = useCallback(async () => {
     const [m, l, f, st] = await Promise.all([
@@ -98,6 +104,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
   useEffect(() => {
     load();
+    loadPlaces();
     flushOutbox().catch(() => {});
     isSharing().then(setSharing);
     setupNotifications().catch(() => {});
@@ -110,6 +117,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'member_status' }, () => load())
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'families' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, () => loadPlaces())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'place_events' }, () => { checkFamilyEvents().catch(() => {}); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_alerts' }, () => { checkFamilyEvents().catch(() => {}); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'family_messages' }, () => {
@@ -118,13 +126,14 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       .subscribe();
     const timer = setInterval(() => {
       load();
+      loadPlaces();
       tick((n) => n + 1);
     }, 60_000);
     return () => {
       clearInterval(timer);
       supabase.removeChannel(channel);
     };
-  }, [load, me.family_id, showMessages]);
+  }, [load, loadPlaces, me.family_id, showMessages]);
 
   const colorOf = useMemo(() => {
     const map: Record<string, string> = {};
@@ -326,6 +335,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
           accent={colors.primary}
           light={mode === 'light'}
           onToggleLight={() => saveMode(mode === 'light' ? 'dark' : 'light')}
+          places={places.map((p) => ({ id: p.id, name: p.name, lat: p.latitude, lng: p.longitude, radius: p.radius }))}
           people={visible.map((m) => ({
             id: m.user_id,
             name: m.name,
@@ -514,7 +524,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
             <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} onEndEditing={savePhone} />
           </View>
 
-          <PlacesSection canEdit={myself.role === 'parent'} />
+          <PlacesSection canEdit={myself.role === 'parent'} places={places} setPlaces={setPlaces} load={loadPlaces} />
 
           <View style={styles.card}>
             <View style={{ flex: 1 }}>

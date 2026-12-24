@@ -30,6 +30,7 @@
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const hm = (d) => new Date(d).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
+  const when = (d) => new Date(d).toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const minsSince = (iso) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   function ago(iso) {
     const m = minsSince(iso);
@@ -66,6 +67,13 @@
   const memberById = (id) => members.find((m) => m.user_id === id);
   // the first member (usually the family's creator) takes the theme colour, the others keep distinct colours
   const colorOf = (uid) => { const i = Math.max(0, members.findIndex((m) => m.user_id === uid)) % COLORS.length; return i === 0 ? accent() : COLORS[i]; };
+  // Two members with the same name are usually one person after a reinstall. The old copy joined earlier
+  // and has sent no position since the newer one joined.
+  const twinsOf = (m) => members.filter((x) => x !== m && x.name.trim().toLowerCase() === m.name.trim().toLowerCase());
+  const isOldCopy = (m) => {
+    const loc = locations[m.user_id];
+    return twinsOf(m).some((x) => new Date(x.created_at) > new Date(m.created_at) && (!loc || new Date(loc.updated_at) <= new Date(x.created_at)));
+  };
   function avatarHtml(m) {
     return m.avatar_url ? '<img src="' + esc(m.avatar_url) + '" alt="">' : esc(m.name.slice(0, 1).toUpperCase());
   }
@@ -146,7 +154,12 @@
     } else {
       const code = $('code').value.trim().toUpperCase();
       if (code.length < 6) { $('btnGo').disabled = false; return alert('A kód 6 karakter.'); }
-      res = await sb.rpc('join_family', { invite_code: code, my_name: name, my_role: 'parent' });
+      // after a reinstall the phone is a new account: ask before a second copy of the same person appears
+      const { data: twins } = await sb.rpc('same_name_members', { invite_code: code, my_name: name });
+      const old = (twins || []).find((t) => confirm('Már van ilyen nevű tag a családban: ' + t.name + ' (csatlakozott: ' + when(t.joined_at) + ').\n\nTe vagy az, csak újratelepítetted az appot?\n\nOK = igen, én vagyok\nMégse = nem, másik személy vagyok'));
+      res = old
+        ? await sb.rpc('rejoin_family', { invite_code: code, old_member: old.user_id })
+        : await sb.rpc('join_family', { invite_code: code, my_name: name, my_role: 'parent' });
     }
     $('btnGo').disabled = false;
     if (res.error) {
@@ -504,6 +517,7 @@
         '<div class="dot" style="background:' + colorOf(m.user_id) + '">' + avatarHtml(m) + '</div>' +
         '<div style="flex:1"><div class="mname">' + esc(m.name) + (m.user_id === me.user_id ? ' (te)' : '') + (rel !== m.name ? ' <span class="muted">· ' + esc(rel) + '</span>' : '') + '</div>' +
         '<div class="mstat">' + esc(st.main) + '</div>' +
+        (twinsOf(m).length ? '<div class="twin">' + (isOldCopy(m) ? 'Valószínűleg régi példány' : 'Kétszer szereplő név') + ' · csatlakozott: ' + when(m.created_at) + '</div>' : '') +
         '<div class="muted">' + esc(m.status_text ? '„' + m.status_text + '” · ' + ago(m.status_at) : st.sub) + '</div></div></div>';
     }).join('');
   }
@@ -623,6 +637,11 @@
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
       if (family) h += '<div class="actions"><button id="detInvite">Új családtag meghívása</button></div>';
     }
+    if (!isMe && parent && twinsOf(m).length) {
+      h += '<div class="card"><b>' + (isOldCopy(m) ? 'Valószínűleg régi példány' : 'Két ilyen nevű tag van') + '</b><div class="muted">Csatlakozott: ' + when(m.created_at) +
+        '<br>Utolsó helyzet: ' + (loc ? when(loc.updated_at) : 'még nem küldött') + '<br>' +
+        (isOldCopy(m) ? 'Az újabb példány csatlakozása óta nem jelentkezett. Ezt lehet eltávolítani.' : 'Ez lehet a most használt példány. Előbb nézd meg a másikat is.') + '</div></div>';
+    }
     if (!isMe && parent) h += '<button class="btn danger" id="detRemove">Eltávolítás a családból</button>';
     h += '</div>';
     $('tab-detail').innerHTML = h;
@@ -666,7 +685,12 @@
     if ($('locAll')) $('locAll').onchange = saveLocShare;
     $('tab-detail').querySelectorAll('[data-locshare]').forEach((c) => (c.onchange = saveLocShare));
     if ($('detRemove')) $('detRemove').onclick = async () => {
-      if (!confirm('Eltávolítod a családból: ' + m.name + '?\n\nTöbbé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.')) return;
+      const twin = twinsOf(m).length, old = isOldCopy(m);
+      const about = twin ? ' (csatlakozott: ' + when(m.created_at) + ')' : '';
+      if (twin && !old && !confirm('Figyelem! Ez lehet a most használt példány' + about + ', nem a régi. Biztosan ezt akarod eltávolítani?')) return;
+      if (!confirm(old
+        ? 'Eltávolítod a régi példányt: ' + m.name + about + '?\n\nA másik ' + m.name + ' megmarad. A régi példány útvonala törlődik. A család új meghívókódot kap.'
+        : 'Eltávolítod a családból: ' + m.name + about + '?\n\nTöbbé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.')) return;
       const { error } = await sb.rpc('remove_member', { target: m.user_id });
       if (error) return toast('Nem sikerült eltávolítani. Próbáld újra.');
       toast(m.name + ' már nem tagja a családnak.');

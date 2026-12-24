@@ -94,6 +94,8 @@
       if (fn === 'set_family_name') famName = args.new_name;
       if (fn === 'remove_member') { members.splice(members.findIndex((m) => m.user_id === args.target), 1); delete locs[args.target]; }
       if (fn === 'set_relation') members.find((m) => m.user_id === args.target).relation = args.rel;
+      if (fn === 'same_name_members') return { data: members.filter((m) => m.user_id !== 'me' && m.name.toLowerCase() === args.my_name.trim().toLowerCase()).map((m) => ({ ...m, joined_at: m.created_at })), error: null };
+      if (fn === 'rejoin_family' || fn === 'join_family') window.__joined = [fn, args];   // for the automated UI test
       if (fn === 'still_member') return { data: members.some((m) => m.user_id === 'me'), error: null };
       return { data: null, error: null };
     },

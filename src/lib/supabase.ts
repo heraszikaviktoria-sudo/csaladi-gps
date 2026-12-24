@@ -20,6 +20,7 @@ export type Role = 'parent' | 'child';
 
 export type Member = {
   user_id: string;
+  created_at?: string;
   family_id: string;
   name: string;
   role: Role;

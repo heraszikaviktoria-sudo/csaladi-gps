@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RELATIONS, roleForRelation, supabase } from '../lib/supabase';
-import { colors, onThemeChange } from '../lib/theme';
+import { colors, onThemeChange, when } from '../lib/theme';
 
 type Mode = 'choose' | 'create' | 'join';
 
@@ -40,18 +40,43 @@ export default function Onboarding({ onDone }: { onDone: () => void }) {
     else onDone();
   }
 
+  // After a reinstall the phone is a new account. Ask, so that the same person does not appear twice;
+  // people who only share a name stay separate.
+  function askIfSame(t: { name: string; joined_at: string }): Promise<boolean | null> {
+    return new Promise((resolve) =>
+      Alert.alert(
+        `Már van ${t.name} nevű tag`,
+        `Csatlakozott: ${when(t.joined_at)}\n\nTe vagy az, csak újratelepítetted az appot?`,
+        [
+          { text: 'Mégse', style: 'cancel', onPress: () => resolve(null) },
+          { text: 'Nem, másik személy', onPress: () => resolve(false) },
+          { text: 'Igen, én vagyok', onPress: () => resolve(true) },
+        ],
+        { cancelable: false },
+      ),
+    );
+  }
+
   async function join() {
     if (!name.trim() || code.trim().length < 6) {
       Alert.alert('Hiányzó adat', 'Add meg a neved és a 6 jegyű kódot.');
       return;
     }
     setBusy(true);
-    const { error } = await supabase.rpc('join_family', {
-      invite_code: code.trim(),
-      my_name: name.trim(),
-      my_role: roleForRelation(relation),
-    });
-    if (!error) {
+    const { data: twins } = await supabase.rpc('same_name_members', { invite_code: code.trim(), my_name: name.trim() });
+    let old: string | null = null;
+    for (const t of (twins ?? []) as { user_id: string; name: string; joined_at: string }[]) {
+      const same = await askIfSame(t);
+      if (same === null) return setBusy(false);
+      if (same) {
+        old = t.user_id;
+        break;
+      }
+    }
+    const { error } = old
+      ? await supabase.rpc('rejoin_family', { invite_code: code.trim(), old_member: old })
+      : await supabase.rpc('join_family', { invite_code: code.trim(), my_name: name.trim(), my_role: roleForRelation(relation) });
+    if (!error && !old) {
       const { data } = await supabase.auth.getSession();
       if (data.session) await supabase.rpc('set_relation', { target: data.session.user.id, rel: relation });
     }

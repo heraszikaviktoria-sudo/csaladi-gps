@@ -24,7 +24,7 @@ import PlacesSection from './PlacesSection';
 import { clearOutbox, flush as flushOutbox } from '../lib/outbox';
 import { isStillMember, Member, MemberLocation, supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { colors, memberColors, mode, onThemeChange, palette, saveMode, saveTheme, ThemeName, themeName, THEMES, timeAgo } from '../lib/theme';
+import { colors, memberColors, mode, onThemeChange, palette, saveMode, saveTheme, ThemeName, themeName, THEMES, timeAgo, when } from '../lib/theme';
 
 type Props = { me: Member; onLeft: () => void };
 
@@ -271,10 +271,29 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     ]);
   }
 
+  // Two members with the same name are usually one person after a reinstall. The old copy joined earlier
+  // and has sent no position since the newer one joined.
+  const twinsOf = (m: Member) => members.filter((x) => x !== m && x.name.trim().toLowerCase() === m.name.trim().toLowerCase());
+  const isOldCopy = (m: Member) => {
+    const loc = locations[m.user_id];
+    return twinsOf(m).some(
+      (x) => new Date(x.created_at ?? 0) > new Date(m.created_at ?? 0) && (!loc || new Date(loc.updated_at) <= new Date(x.created_at ?? 0)),
+    );
+  };
+
   function removeMember(m: Member) {
+    const twin = twinsOf(m).length > 0;
+    const old = isOldCopy(m);
+    const loc = locations[m.user_id];
+    const about = twin
+      ? `Csatlakozott: ${when(m.created_at ?? '')}\nUtolsó helyzet: ${loc ? when(loc.updated_at) : 'még nem küldött'}\n\n` +
+        (old ? 'Ez valószínűleg a régi példány, a másik megmarad.\n\n' : 'Figyelem! Ez lehet a most használt példány, nem a régi.\n\n')
+      : '';
     Alert.alert(
       `Eltávolítod: ${m.name}?`,
-      'Többé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.',
+      old
+        ? about + 'A régi példány útvonala törlődik. A család új meghívókódot kap.'
+        : about + 'Többé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.',
       [
         { text: 'Mégse', style: 'cancel' },
         {
@@ -453,6 +472,11 @@ export default function FamilyScreen({ me, onLeft }: Props) {
                   <Text style={styles.muted}>
                     {m.relation ?? (m.role === 'parent' ? 'Szülő' : 'Gyerek')} · {m.status_text ? `„${m.status_text}”` : status}
                   </Text>
+                  {twinsOf(m).length ? (
+                    <Text style={styles.twin}>
+                      {isOldCopy(m) ? 'Valószínűleg régi példány' : 'Kétszer szereplő név'} · csatlakozott: {when(m.created_at ?? '')}
+                    </Text>
+                  ) : null}
                   {myself.role === 'parent' && m.user_id !== me.user_id ? (
                     <Pressable onPress={() => removeMember(m)} hitSlop={8} style={styles.remove} accessibilityLabel={`${m.name} eltávolítása a családból`}>
                       <Text style={styles.removeText}>Eltávolítás</Text>
@@ -552,6 +576,7 @@ const makeStyles = () => StyleSheet.create({
   memberName: { fontSize: 16, fontWeight: '600', color: colors.text },
   dot: { alignItems: 'center', justifyContent: 'center' },
   dotText: { color: '#fff', fontWeight: '800' },
+  twin: { color: colors.primary, fontSize: 13, fontWeight: '600', marginTop: 2 },
   remove: { alignSelf: 'flex-start', paddingVertical: 6 },
   removeText: { color: colors.danger, fontWeight: '700', fontSize: 14 },
   call: { backgroundColor: colors.primaryLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },

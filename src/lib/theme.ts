@@ -63,6 +63,14 @@ export async function saveMode(m: Mode) {
 
 export const memberColors = ['#E8590C', '#3A86FF', '#C77DFF', '#2EC4A0', '#FF4D6D', '#F5B700'];
 
+/** e.g. „dec. 24. 21:10” (Hermes has no Hungarian month names on every phone) */
+export function when(iso: string): string {
+  const d = new Date(iso);
+  const months = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${months[d.getMonth()]} ${d.getDate()}. ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
 export function timeAgo(iso: string): string {
   const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
   if (mins < 1) return 'most';

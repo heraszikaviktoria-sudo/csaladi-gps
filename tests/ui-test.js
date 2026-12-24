@@ -112,7 +112,9 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.isVisible('#tab-family'), 'settings opens the family tab');
 
   console.log('Places by address');
-  page.on('dialog', (d) => d.accept(d.message().includes('neve') ? 'Edzés' : undefined));
+  const asked = [];
+  let answer = () => true;
+  page.on('dialog', (d) => { asked.push(d.message()); return answer(d.message()) ? d.accept(d.message().includes('neve?') ? 'Edzés' : undefined) : d.dismiss(); });
   await page.click('#tabs button[data-tab="places"]');
   await page.fill('#placeQuery', 'Bartók Béla út 10');
   await page.click('#placeSearch');
@@ -175,6 +177,31 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#fname'); await page.waitForTimeout(300);
   ok(await page.isVisible('#myNameIn'), 'tapping the family name opens my profile');
 
+  console.log('The same person twice (after a reinstall)');
+  await page.click('#detBack');
+  await page.evaluate(async () => {
+    const c = window.CSALADI_GPS_DEMO_CLIENT, list = (await c.from('members').select('*')).data;
+    const kid = list.find((m) => m.user_id === 'kid');
+    // the old copy stopped reporting before the new one joined
+    c.from('members').insert({ ...kid, id: undefined, user_id: 'kid0', created_at: new Date(Date.now() - 864e5).toISOString() });
+    kid.created_at = new Date(Date.now() - 6e5).toISOString();
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(400);
+  const twins = await page.$$eval('#list .member', (x) => x.filter((e) => e.querySelector('.twin')).map((e) => e.dataset.id + ':' + e.querySelector('.twin').textContent));
+  ok(twins.length === 2 && twins.some((t) => /^kid0:Valószínűleg régi/.test(t)) && twins.some((t) => /^kid:Kétszer/.test(t)), 'only the unused copy is marked as old: ' + twins.join(' | '));
+  await page.click('#list .member[data-id="kid"]');
+  asked.length = 0; answer = () => false;
+  await page.click('#detRemove'); await page.waitForTimeout(300);
+  ok(asked.length === 1 && /most használt/.test(asked[0]) && !!(await page.$('#detRemove')), 'removing the copy in use asks for an extra confirmation, and can be stopped');
+  answer = () => true; asked.length = 0;
+  await page.click('#detBack');
+  await page.click('#list .member[data-id="kid0"]');
+  await page.click('#detRemove'); await page.waitForTimeout(400);
+  ok(asked.length === 1 && /régi példányt/.test(asked[0]), 'the old copy is removed after one question');
+  ok((await page.$$('#list .member')).length === 3 && !(await page.$('#list .twin')) && !!(await page.$('#list .member[data-id="kid"]')), 'the copy in use stays, the marks are gone');
+  await page.click('#list .member >> nth=0');
+
   console.log('Removing a member');
   const names = () => page.$$eval('#list .mname', (x) => x.map((e) => e.textContent).join(' | '));
   await page.click('#detBack');
@@ -192,6 +219,23 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.waitForTimeout(400);
   ok(await page.isVisible('#onboardNote') && !(await page.isVisible('#main')), 'a removed member sees why the family is gone');
   ok((await page.$$('.pinwrap')).length === 0, 'and no longer sees anyone on the map');
+
+  console.log('Joining again with a name that is already in the family');
+  const join = async (name) => {
+    await page.reload(); await page.waitForTimeout(500);
+    await page.evaluate(() => { document.getElementById('onboard').classList.remove('hidden'); document.getElementById('main').classList.add('hidden'); });
+    await page.click('#btnJoin'); await page.fill('#myname', name); await page.fill('#code', 'DEMO42');
+    asked.length = 0; await page.click('#btnGo'); await page.waitForTimeout(400);
+    return page.evaluate(() => window.__joined);
+  };
+  answer = () => true;
+  let j = await join('gyerek');
+  ok(j[0] === 'rejoin_family' && j[1].old_member === 'kid' && asked.length === 1, 'yes, it is me: takes over the old membership');
+  answer = () => false;
+  j = await join('Gyerek');
+  ok(j[0] === 'join_family' && asked.length === 1, 'no, someone else: joins as a separate member');
+  j = await join('Nagyi');
+  ok(j[0] === 'join_family' && asked.length === 0, 'a new name is not asked anything');
 
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

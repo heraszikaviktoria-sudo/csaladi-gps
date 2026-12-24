@@ -634,6 +634,57 @@ revoke all on function public.still_member() from public, anon;
 grant execute on function public.remove_member(uuid) to authenticated;
 grant execute on function public.still_member() to authenticated;
 
+-- ============ Visszalépés újratelepítés után ============
+-- Az újratelepített app új fiókot kap. Ha a családban már van ilyen nevű tag, az app megkérdezi,
+-- hogy ugyanaz a személy-e; csak igen válasz után veszi át a régi tagságot, magától soha.
+create or replace function public.same_name_members(invite_code text, my_name text)
+returns table (user_id uuid, name text, relation text, role text, joined_at timestamptz, last_seen timestamptz)
+language sql stable security definer set search_path = public as $$
+  select m.user_id, m.name, m.relation, m.role, m.created_at, l.updated_at
+  from members m join families f on f.id = m.family_id left join locations l on l.user_id = m.user_id
+  where auth.uid() is not null and f.code = upper(trim(invite_code))
+    and lower(trim(m.name)) = lower(trim(my_name)) and m.user_id <> auth.uid()
+  order by m.created_at desc
+$$;
+
+create or replace function public.rejoin_family(invite_code text, old_member uuid)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare fid uuid; me uuid := auth.uid();
+begin
+  if me is null then raise exception 'not_signed_in'; end if;
+  if exists (select 1 from members where user_id = me) then raise exception 'already_in_family'; end if;
+  select id into fid from families where code = upper(trim(invite_code));
+  if fid is null then raise exception 'invalid_code'; end if;
+
+  insert into members(user_id, family_id, name, role, relation, avatar_url, phone, notify_places, location_visible_to, created_at)
+    select me, family_id, name, role, relation, avatar_url, phone, notify_places, location_visible_to, created_at
+    from members where user_id = old_member and family_id = fid for update;
+  if not found then raise exception 'bad_target'; end if;
+
+  -- az útvonal, a jelenlét, az üzenetek és a figyelések átkerülnek; az utolsó helyzetet az új telefon küldi
+  update location_history set user_id = me where user_id = old_member;
+  update place_presence set user_id = me where user_id = old_member;
+  update place_events set user_id = me where user_id = old_member;
+  update arrival_watches set user_id = me where user_id = old_member;
+  update family_alerts set user_id = me where user_id = old_member;
+  update member_status set user_id = me where user_id = old_member;
+  update family_messages set from_user = me where from_user = old_member;
+  update family_messages set to_user = me where to_user = old_member;
+  -- aki eddig láthatott valamit, az új telefonon is lássa
+  update members set location_visible_to = array_replace(location_visible_to, old_member, me)
+    where family_id = fid and old_member = any(location_visible_to);
+  update member_status set visible_to = array_replace(visible_to, old_member, me)
+    where family_id = fid and old_member = any(visible_to);
+  update family_alerts set recipients = array_replace(recipients, old_member, me)
+    where family_id = fid and old_member = any(recipients);
+  delete from members where user_id = old_member;
+  return fid;
+end $$;
+revoke all on function public.same_name_members(text, text) from public, anon;
+revoke all on function public.rejoin_family(text, uuid) from public, anon;
+grant execute on function public.same_name_members(text, text) to authenticated;
+grant execute on function public.rejoin_family(text, uuid) to authenticated;
+
 -- ============ Hozzáférés az apphoz ============
 -- Az új Supabase-projektek alapból nem adnak hozzáférést az új táblákhoz.
 -- Minden tábla RLS-sel védett, így mindenki csak a saját családja sorait éri el.

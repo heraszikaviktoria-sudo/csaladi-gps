@@ -400,6 +400,18 @@
     subscribe();
     if (shareMeOn()) startShareMe();
   }
+  // Not in the family any more (left or was removed): stop sending my position and following the others.
+  function leftFamily(note) {
+    if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+    geoWatch = null;
+    if (channel) sb.removeChannel(channel);
+    channel = null; me = null; detailId = null;
+    members = []; locations = {}; places = []; presence = []; family = null; fitted = false;
+    if (map) { drawMarkers(); drawAccuracy(); drawPlaces(); clearRoute(); }
+    showOnboard();
+    $('onboardNote').textContent = note || '';
+    $('onboardNote').classList.toggle('hidden', !note);
+  }
   async function load() {
     const [m, l, f, p, pr, ms] = await Promise.all([
       sb.from('members').select('*').order('created_at'),
@@ -409,6 +421,7 @@
       sb.from('place_presence').select('*').eq('inside', true),
       sb.from('member_status').select('*'),
     ]);
+    if (!me) return;   // left the family while this was loading
     if (m.data) {
       members = m.data;
       const st = {};
@@ -418,7 +431,12 @@
         x.status_text = v ? v.text : null; x.status_at = v ? v.updated_at : null; x.status_to = v ? v.visible_to : null;
       });
       const mine = memberById(me.user_id);
-      if (!mine) { me = null; return showOnboard(); }
+      if (!mine) {
+        // the server must confirm it: a lapsed sign-in also returns an empty list
+        const { data: still, error } = await sb.rpc('still_member');
+        if (!me || error || still !== false) return;
+        return leftFamily('Már nem vagy tagja ennek a családnak. Új meghívókóddal újra csatlakozhatsz.');
+      }
       me = mine;
     }
     if (l.data) { locations = {}; l.data.forEach((x) => (locations[x.user_id] = x)); }
@@ -605,6 +623,7 @@
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
       if (family) h += '<div class="actions"><button id="detInvite">Új családtag meghívása</button></div>';
     }
+    if (!isMe && parent) h += '<button class="btn danger" id="detRemove">Eltávolítás a családból</button>';
     h += '</div>';
     $('tab-detail').innerHTML = h;
 
@@ -646,6 +665,14 @@
     };
     if ($('locAll')) $('locAll').onchange = saveLocShare;
     $('tab-detail').querySelectorAll('[data-locshare]').forEach((c) => (c.onchange = saveLocShare));
+    if ($('detRemove')) $('detRemove').onclick = async () => {
+      if (!confirm('Eltávolítod a családból: ' + m.name + '?\n\nTöbbé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.')) return;
+      const { error } = await sb.rpc('remove_member', { target: m.user_id });
+      if (error) return toast('Nem sikerült eltávolítani. Próbáld újra.');
+      toast(m.name + ' már nem tagja a családnak.');
+      setTab('family');
+      load();
+    };
     if ($('detNotify')) $('detNotify').onclick = async () => {
       await sb.rpc('set_member_notify', { target: m.user_id, enabled: !m.notify_places });
       m.notify_places = !m.notify_places;
@@ -951,9 +978,7 @@
   $('leave').onclick = async () => {
     if (!confirm('Kilépsz a családból?')) return;
     await sb.from('members').delete().eq('user_id', me.user_id);
-    me = null;
-    if (channel) sb.removeChannel(channel);
-    showOnboard();
+    leftFamily();
   };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && me) load(); });
   setInterval(() => { if (me && !document.hidden) { renderMembers(); drawMarkers(); if (detailId) renderDetail(); } }, 30000);

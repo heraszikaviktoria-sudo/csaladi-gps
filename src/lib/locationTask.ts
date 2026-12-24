@@ -36,7 +36,11 @@ TaskManager.defineTask<TaskData>(LOCATION_TASK, async ({ data, error }) => {
   try {
     // Every point is saved, so the route history has no gaps.
     const battery = await batteryPercent();
-    await queueAndSend(data.locations.map((l) => toFix(l, battery)));
+    if (!(await queueAndSend(data.locations.map((l) => toFix(l, battery))))) {
+      // Removed from the family: the phone stops watching its position, even if the app is never opened.
+      await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+      return;
+    }
     // Messages from the family ("Szeretlek", "Hívj fel"...) appear as phone notifications.
     await checkIncomingMessages();
     await checkFamilyEvents();

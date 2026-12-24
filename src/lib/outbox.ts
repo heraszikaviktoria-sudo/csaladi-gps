@@ -1,7 +1,7 @@
 // Points that could not be sent (no mobile data, tunnel, lift) wait here and are
 // sent in order once the connection is back, so the route has no gaps.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Fix, saveMyLocation } from './supabase';
+import { Fix, isNotMemberError, saveMyLocation } from './supabase';
 
 const KEY = 'location-outbox';
 const MAX_KEPT = 3000; // about 12 hours of constant movement
@@ -17,14 +17,20 @@ async function read(): Promise<Fix[]> {
   }
 }
 
-export async function queueAndSend(fixes: Fix[]) {
+/** Returns false when this phone was removed from the family. */
+export async function queueAndSend(fixes: Fix[]): Promise<boolean> {
   const pending = (await read()).concat(fixes).slice(-MAX_KEPT);
   await AsyncStorage.setItem(KEY, JSON.stringify(pending));
-  await flush();
+  return flush();
 }
 
-export async function flush() {
-  if (busy) return;
+/** Points recorded for one family must never reach another one. */
+export async function clearOutbox() {
+  await AsyncStorage.removeItem(KEY);
+}
+
+export async function flush(): Promise<boolean> {
+  if (busy) return true;
   busy = true;
   try {
     let pending = await read();
@@ -32,7 +38,11 @@ export async function flush() {
     while (pending.length && sent < MAX_PER_RUN) {
       try {
         await saveMyLocation(pending[0]);
-      } catch {
+      } catch (e) {
+        if (isNotMemberError(e)) {
+          await clearOutbox();
+          return false;
+        }
         break; // still offline: try again with the next point
       }
       pending = pending.slice(1);
@@ -40,6 +50,7 @@ export async function flush() {
       if (sent % 10 === 0) await AsyncStorage.setItem(KEY, JSON.stringify(pending));
     }
     await AsyncStorage.setItem(KEY, JSON.stringify(pending));
+    return true;
   } finally {
     busy = false;
   }

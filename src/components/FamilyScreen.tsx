@@ -21,10 +21,10 @@ import { checkFamilyEvents, checkIncomingMessages, FamilyMessage, setupNotificat
 import { pickAndUploadAvatar } from '../lib/profile';
 import FamilyMap from './FamilyMap';
 import PlacesSection from './PlacesSection';
-import { flush as flushOutbox } from '../lib/outbox';
-import { Member, MemberLocation, supabase } from '../lib/supabase';
+import { clearOutbox, flush as flushOutbox } from '../lib/outbox';
+import { isStillMember, Member, MemberLocation, supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { colors, memberColors, onThemeChange, saveTheme, ThemeName, themeName, THEMES, timeAgo } from '../lib/theme';
+import { colors, memberColors, mode, onThemeChange, palette, saveMode, saveTheme, ThemeName, themeName, THEMES, timeAgo } from '../lib/theme';
 
 type Props = { me: Member; onLeft: () => void };
 
@@ -44,6 +44,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   const [shareLoaded, setShareLoaded] = useState(false);
   const [ownText, setOwnText] = useState('');
   const [, tick] = useState(0);
+  const leaving = useRef(false);
 
   const myself = members.find((m) => m.user_id === me.user_id) ?? me;
 
@@ -54,6 +55,15 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       supabase.from('families').select('name, code').single(),
       supabase.from('member_status').select('*'),
     ]);
+    if (m.data && !m.data.some((x) => x.user_id === me.user_id)) {
+      if (leaving.current || (await isStillMember()) || leaving.current) return;
+      leaving.current = true;
+      await stopSharing();
+      await clearOutbox();
+      Alert.alert('Családi GPS', 'Már nem vagy tagja ennek a családnak. A helymegosztás leállt. Új meghívókóddal újra csatlakozhatsz.');
+      onLeft();
+      return;
+    }
     if (m.data) {
       // a status is only returned to the people its author chose
       const byUser: Record<string, { text: string; updated_at: string; visible_to: string[] }> = {};
@@ -76,7 +86,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
       setFamilyName(f.data.name);
       setCode(f.data.code);
     }
-  }, []);
+  }, [me.user_id, onLeft]);
 
   const showMessages = useCallback(
     (msgs: FamilyMessage[], all: Member[]) => {
@@ -172,13 +182,14 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   }
 
   async function setStatus(text: string | null) {
-    if (text && shareWith.length === 0) {
+    const to = shareWith.filter((id) => others.some((o) => o.user_id === id)); // a removed member may still be saved here
+    if (text && to.length === 0) {
       Alert.alert('Kinek küldjem?', 'Jelöld be, ki láthatja az üzeneted.');
       return;
     }
     const { error } = await supabase.rpc(
       'set_my_profile',
-      text ? { new_status: text, share_with: shareWith } : { clear_status: true },
+      text ? { new_status: text, share_with: to } : { clear_status: true },
     );
     if (error) Alert.alert('Hiba', 'Nem sikerült elküldeni.');
     load();
@@ -250,12 +261,33 @@ export default function FamilyScreen({ me, onLeft }: Props) {
         text: 'Kilépés',
         style: 'destructive',
         onPress: async () => {
+          leaving.current = true;
           await stopSharing();
+          await clearOutbox();
           await supabase.from('members').delete().eq('user_id', me.user_id);
           onLeft();
         },
       },
     ]);
+  }
+
+  function removeMember(m: Member) {
+    Alert.alert(
+      `Eltávolítod: ${m.name}?`,
+      'Többé nem látjátok egymás helyzetét. Az eddigi útvonala törlődik. A család új meghívókódot kap.',
+      [
+        { text: 'Mégse', style: 'cancel' },
+        {
+          text: 'Eltávolítás',
+          style: 'destructive',
+          onPress: async () => {
+            const { error } = await supabase.rpc('remove_member', { target: m.user_id });
+            if (error) Alert.alert('Hiba', 'Nem sikerült eltávolítani. Próbáld újra.');
+            load();
+          },
+        },
+      ],
+    );
   }
 
   const Avatar = ({ m, size }: { m: Member; size: number }) =>
@@ -273,6 +305,8 @@ export default function FamilyScreen({ me, onLeft }: Props) {
         <FamilyMap
           height={300}
           accent={colors.primary}
+          light={mode === 'light'}
+          onToggleLight={() => saveMode(mode === 'light' ? 'dark' : 'light')}
           people={visible.map((m) => ({
             id: m.user_id,
             name: m.name,
@@ -419,6 +453,11 @@ export default function FamilyScreen({ me, onLeft }: Props) {
                   <Text style={styles.muted}>
                     {m.relation ?? (m.role === 'parent' ? 'Szülő' : 'Gyerek')} · {m.status_text ? `„${m.status_text}”` : status}
                   </Text>
+                  {myself.role === 'parent' && m.user_id !== me.user_id ? (
+                    <Pressable onPress={() => removeMember(m)} hitSlop={8} style={styles.remove} accessibilityLabel={`${m.name} eltávolítása a családból`}>
+                      <Text style={styles.removeText}>Eltávolítás</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
                 {m.phone && m.user_id !== me.user_id ? (
                   <Pressable onPress={() => Linking.openURL(`tel:${m.phone}`)} style={styles.call}>
@@ -453,12 +492,21 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
           <PlacesSection canEdit={myself.role === 'parent'} />
 
+          <View style={styles.card}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>Világos mód</Text>
+              <Text style={styles.muted}>Világos képernyő és világos térkép.</Text>
+            </View>
+            <Switch value={mode === 'light'} onValueChange={(on) => { saveMode(on ? 'light' : 'dark'); }} trackColor={{ true: colors.primary }}
+              accessibilityLabel="Világos mód" />
+          </View>
+
           <Text style={styles.section}>Téma</Text>
           <View style={styles.chips}>
-            {(Object.keys(THEMES) as ThemeName[]).map((t) => (
+            {(Object.keys(THEMES) as ThemeName[]).map((t) => [t, palette(t, mode)] as const).map(([t, p]) => (
               <Pressable key={t} onPress={() => saveTheme(t)}
-                style={[styles.chip, { borderColor: THEMES[t].primary, borderWidth: 2 }, themeName === t && { backgroundColor: THEMES[t].primary }]}>
-                <Text style={[styles.chipText, themeName === t && { color: THEMES[t].onPrimary }]}>{THEMES[t].label}</Text>
+                style={[styles.chip, { borderColor: p.primary, borderWidth: 2 }, themeName === t && { backgroundColor: p.primary }]}>
+                <Text style={[styles.chipText, themeName === t && { color: p.onPrimary }]}>{p.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -504,6 +552,8 @@ const makeStyles = () => StyleSheet.create({
   memberName: { fontSize: 16, fontWeight: '600', color: colors.text },
   dot: { alignItems: 'center', justifyContent: 'center' },
   dotText: { color: '#fff', fontWeight: '800' },
+  remove: { alignSelf: 'flex-start', paddingVertical: 6 },
+  removeText: { color: colors.danger, fontWeight: '700', fontSize: 14 },
   call: { backgroundColor: colors.primaryLight, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   phoneRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 16, color: colors.text },

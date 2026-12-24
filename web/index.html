@@ -52,6 +52,7 @@
   .btn { display:block; width:100%; padding:16px; margin-top:20px; border:0; border-radius:16px; font-size:17px; font-weight:800;
     background:linear-gradient(135deg, var(--o1), var(--o2)); color:var(--onA); box-shadow:0 8px 24px rgba(var(--o2rgb),.35); }
   .btn.sec { background:rgba(255,255,255,.08); color:var(--ink); border:1px solid var(--line); box-shadow:none; }
+  .btn.danger { background:rgba(229,56,59,.16); color:#FF8A8C; border:1px solid rgba(229,56,59,.45); box-shadow:none; }
   .link { background:none; border:0; color:var(--muted); font-size:15px; padding:10px; width:100%; }
   /* main */
   #main { position:fixed; inset:0; }
@@ -152,6 +153,7 @@
   <div class="logo"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></div>
   <h1>Családi GPS</h1>
   <div class="sub">Lássátok egymást a térképen. Reklámok nélkül.</div>
+  <div id="onboardNote" class="card hidden" style="margin-bottom:16px;text-align:center"></div>
   <div id="choose">
     <button id="btnCreate" class="btn">Új családot hozok létre</button>
     <button id="btnJoin" class="btn sec">Van meghívókódom</button>

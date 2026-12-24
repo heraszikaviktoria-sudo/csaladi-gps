@@ -4,16 +4,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import FamilyScreen from '../components/FamilyScreen';
 import Onboarding from '../components/Onboarding';
 import { ensureSignedIn, isConfigured, Member, supabase } from '../lib/supabase';
-import { colors, loadTheme, onThemeChange, themeName } from '../lib/theme';
+import { colors, loadTheme, mode, onThemeChange, themeName } from '../lib/theme';
 
 export default function Home() {
   const [userId, setUserId] = useState<string | null>(null);
   const [me, setMe] = useState<Member | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState(themeName);
+  const [theme, setTheme] = useState(`${themeName}-${mode}`);
 
-  useEffect(() => onThemeChange(() => setTheme(themeName)), []);
+  useEffect(() => onThemeChange(() => setTheme(`${themeName}-${mode}`)), []);
 
   const load = useCallback(async () => {
     setLoading(true);

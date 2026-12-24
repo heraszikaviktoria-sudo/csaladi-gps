@@ -609,6 +609,31 @@ do $$ begin
   alter publication supabase_realtime add table public.families;
 exception when duplicate_object then null; end $$;
 
+-- ============ Családtag eltávolítása ============
+-- Szülő bárkit eltávolíthat a családból, saját magát nem (arra a kilépés való).
+-- A tag helyzete, útvonala, üzenetei és értesítés-feliratkozása vele együtt törlődik,
+-- és új meghívókód készül, hogy a régivel ne tudjon visszalépni.
+create or replace function public.remove_member(target uuid)
+returns text language plpgsql security definer set search_path = public as $$
+begin
+  if not public.i_am_parent() then raise exception 'not_parent'; end if;
+  if target = auth.uid() then raise exception 'use_leave'; end if;
+  delete from members where user_id = target and family_id = public.my_family_id();
+  if not found then raise exception 'bad_target'; end if;
+  return public.rotate_family_code();
+end $$;
+
+-- Az app ezzel ellenőrzi, hogy a telefon még tagja-e egy családnak.
+-- Csak bejelentkezve hívható, így egy lejárt belépés nem tűnik eltávolításnak.
+create or replace function public.still_member()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members where user_id = auth.uid())
+$$;
+revoke all on function public.remove_member(uuid) from public, anon;
+revoke all on function public.still_member() from public, anon;
+grant execute on function public.remove_member(uuid) to authenticated;
+grant execute on function public.still_member() to authenticated;
+
 -- ============ Hozzáférés az apphoz ============
 -- Az új Supabase-projektek alapból nem adnak hozzáférést az új táblákhoz.
 -- Minden tábla RLS-sel védett, így mindenki csak a saját családja sorait éri el.

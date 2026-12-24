@@ -175,6 +175,24 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   await page.click('#fname'); await page.waitForTimeout(300);
   ok(await page.isVisible('#myNameIn'), 'tapping the family name opens my profile');
 
+  console.log('Removing a member');
+  const names = () => page.$$eval('#list .mname', (x) => x.map((e) => e.textContent).join(' | '));
+  await page.click('#detBack');
+  await page.click('#list .member >> nth=0');
+  ok(!(await page.$('#detRemove')), 'no remove button on my own profile');
+  await page.click('#detBack');
+  await page.click('#list .member:has-text("Apa")');
+  await page.click('#detRemove'); await page.waitForTimeout(400);
+  ok(!/Apa/.test(await names()) && /Gyerek/.test(await names()), 'the removed member leaves the list, the others stay (' + (await names()) + ')');
+  ok((await page.$$('#rail button')).length === 2 && (await page.$$('.pinwrap')).length === 2, 'and leaves the map');
+  await page.evaluate(async () => {
+    await window.CSALADI_GPS_DEMO_CLIENT.rpc('remove_member', { target: 'me' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(400);
+  ok(await page.isVisible('#onboardNote') && !(await page.isVisible('#main')), 'a removed member sees why the family is gone');
+  ok((await page.$$('.pinwrap')).length === 0, 'and no longer sees anyone on the map');
+
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();
   server.close();

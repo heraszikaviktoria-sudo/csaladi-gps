@@ -84,6 +84,15 @@ export async function saveMyLocation(fix: Fix) {
   if (error) throw error;
 }
 
+/** The server no longer knows this phone as a family member: the position has no member row to belong to. */
+export const isNotMemberError = (e: unknown) => (e as { code?: string } | null)?.code === '23503';
+
+/** false only when the server says so; no connection or a lapsed sign-in is not a removal. */
+export async function isStillMember(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('still_member');
+  return !!error || data !== false;
+}
+
 export async function markSharingStopped() {
   const { data } = await supabase.auth.getSession();
   const userId = data.session?.user.id;

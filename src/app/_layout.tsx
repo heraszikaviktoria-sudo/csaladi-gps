@@ -1,11 +1,15 @@
 import '../lib/locationTask';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { mode, onThemeChange } from '../lib/theme';
 
 export default function RootLayout() {
+  const [look, setLook] = useState(mode);
+  useEffect(() => onThemeChange(() => setLook(mode)), []);
   return (
     <>
-      <StatusBar style="light" />
+      <StatusBar style={look === 'light' ? 'dark' : 'light'} />
       <Stack screenOptions={{ headerShown: false }} />
     </>
   );

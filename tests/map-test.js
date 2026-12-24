@@ -3,8 +3,9 @@
 const fs = require('fs'), path = require('path'), http = require('http');
 const pw = require('playwright');
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'FamilyMap.tsx'), 'utf8');
-const tpl = src.slice(src.indexOf('return `<!doctype html>') + 8, src.indexOf('</html>`;') + 7);
-const page = (lib, fallback) => tpl.split('${MAPLIBRE}').join(lib).split('${FALLBACK}').join(fallback).split('${accent}').join('#9B5DE5');
+const tpl = src.slice(src.indexOf('return `<!doctype html>') + 7, src.indexOf('</html>`;') + 8);
+// evaluated as a real template string, exactly as the app does it (escapes and the light / dark choices included)
+const page = (lib, fallback, light) => new Function('MAPLIBRE', 'FALLBACK', 'accent', 'light', 'return ' + tpl)(lib, fallback, '#9B5DE5', !!light);
 const vendor = path.join(__dirname, '..', 'web', 'vendor');
 let failures = 0;
 const ok = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) failures++; };
@@ -13,6 +14,7 @@ const server = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   if (u.startsWith('/vendor/')) { const f = path.join(vendor, u.slice(8)); if (fs.existsSync(f)) return res.end(fs.readFileSync(f)); }
   if (u === '/map-cdn.html') return res.end(page('/vendor', '/vendor'));
+  if (u === '/map-light.html') return res.end(page('/vendor', '/vendor', true));
   if (u === '/map-fallback.html') return res.end(page('/nincs-ilyen', '/vendor'));   // CDN down → own copy
   res.writeHead(404); res.end();
 });
@@ -21,14 +23,14 @@ const server = http.createServer((req, res) => {
   await new Promise((r) => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port;
   const browser = await pw[process.env.BROWSER || 'chromium'].launch();
-  for (const which of ['cdn', 'fallback']) {
+  for (const which of ['cdn', 'fallback', 'light']) {
     console.log('Map page (' + which + ')');
     const p = await browser.newPage({ viewport: { width: 390, height: 300 } });
-    const errors = [];
+    const errors = [], styles = [];
     p.on('pageerror', (e) => errors.push(e.message));
     if (!process.env.REAL_MAP) await p.route(/^https?:\/\/(?!localhost)/, (route) => {
       const u = route.request().url();
-      if (u.endsWith('/styles/dark')) return route.fulfill({ contentType: 'application/json', body: fs.readFileSync(path.join(__dirname, 'fixtures', 'dark.json')) });
+      for (const n of ['dark', 'liberty']) if (u.endsWith('/styles/' + n)) { styles.push(n); return route.fulfill({ contentType: 'application/json', body: fs.readFileSync(path.join(__dirname, 'fixtures', n + '.json')) }); }
       return route.fulfill({ status: 404, body: '' });
     });
     await p.goto(base + '/map-' + which + '.html');
@@ -39,6 +41,10 @@ const server = http.createServer((req, res) => {
       { id: 'b', name: 'Gyerek', color: '#3A86FF', lat: 47.51, lng: 19.05, accuracy: 10, avatar: null, me: false },
     ]));
     await p.waitForTimeout(500);
+    if (!process.env.REAL_MAP) ok(styles[0] === (which === 'light' ? 'liberty' : 'dark'), 'street map colours: ' + styles[0]);
+    await p.evaluate(() => { window.ReactNativeWebView = { postMessage: (m) => { window.__sent = m; } }; });
+    await p.click('#mode');
+    ok(await p.evaluate(() => window.__sent === 'mode'), 'light / dark button tells the app');
     ok((await p.$$('.pin')).length === 2, 'both family members are on the map');
     await p.click('#sat'); await p.waitForTimeout(800);
     ok(await p.evaluate(() => !!window.__map.getLayer('s')), 'satellite button works');

@@ -92,7 +92,9 @@
       if (fn === 'set_location_visibility') members[0].location_visible_to = args.visible_to;
       if (fn === 'set_my_name') members[0].name = args.new_name;
       if (fn === 'set_family_name') famName = args.new_name;
+      if (fn === 'remove_member') { members.splice(members.findIndex((m) => m.user_id === args.target), 1); delete locs[args.target]; }
       if (fn === 'set_relation') members.find((m) => m.user_id === args.target).relation = args.rel;
+      if (fn === 'still_member') return { data: members.some((m) => m.user_id === 'me'), error: null };
       return { data: null, error: null };
     },
     storage: { from: () => ({ upload: async () => ({ error: null }), getPublicUrl: () => ({ data: { publicUrl: '' } }) }) },

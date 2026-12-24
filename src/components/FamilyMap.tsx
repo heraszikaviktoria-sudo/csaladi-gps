@@ -19,17 +19,18 @@ export type MapPerson = {
   me: boolean;
 };
 
-type Props = { people: MapPerson[]; accent: string; height: number };
+type Props = { people: MapPerson[]; accent: string; light: boolean; onToggleLight: () => void; height: number };
 
 const MAPLIBRE = 'https://unpkg.com/maplibre-gl@5.24.2/dist';
 const FALLBACK = 'https://heraszikaviktoria-sudo.github.io/csaladi-gps/vendor';
 
-function html(accent: string) {
+// Inside this template a backslash must be doubled: a single one disappears from the page's script.
+function html(accent: string, light: boolean) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
 <script src="${MAPLIBRE}/maplibre-gl.js" onerror="void 0"></script>
 <style>
-html,body,#map{margin:0;height:100%;background:#0B0B0C}
+html,body,#map{margin:0;height:100%;background:${light ? '#F2EFEA' : '#0B0B0C'}}
 .pin{width:40px;height:40px;border-radius:20px;border:3px solid #fff;display:flex;align-items:center;justify-content:center;
  color:#fff;font:800 16px system-ui;box-shadow:0 4px 12px rgba(0,0,0,.5);background-size:cover;background-position:center}
 .pin.me{border-color:${accent}}
@@ -43,24 +44,25 @@ html,body,#map{margin:0;height:100%;background:#0B0B0C}
  font:600 14px system-ui;padding:10px 12px;border-radius:12px;text-align:center}
 #msg small{display:block;margin-top:4px;color:#bbb;font:400 11px system-ui;word-break:break-word}
 </style></head><body><div id="map"></div><div id="msg"></div>
-<div id="ctl"><button id="sat">Műh.</button><button id="d3">3D</button><button id="fit">◎</button></div>
+<div id="ctl"><button id="mode">${light ? 'Sötét' : 'Világ.'}</button><button id="sat">Műh.</button><button id="d3">3D</button><button id="fit">◎</button></div>
 <script>
-var DARK='https://tiles.openfreemap.org/styles/dark';
+var STREET='https://tiles.openfreemap.org/styles/${light ? 'liberty' : 'dark'}';
 var SAT={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri'}},layers:[{id:'s',type:'raster',source:'s'}]};
-var map=null,markers={},people=[],sat=false,d3=false,fitted=false;
+var map=null,markers={},people=[],sat=false,d3=false,fitted=false,ready=false;
 // Visible problem report: tells the family what is wrong, and the small line helps fixing it from a screenshot.
 function say(text,detail){var m=document.getElementById('msg');m.innerHTML='';m.appendChild(document.createTextNode(text));
  if(detail){var d=document.createElement('small');d.textContent=String(detail).slice(0,200);m.appendChild(d);}m.style.display='block';}
 function hush(){document.getElementById('msg').style.display='none';}
-window.onerror=function(msg,src,line){say('A térkép hibába futott.',msg+' @'+line+' · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));};
+window.onerror=function(msg,src,line){say('A térkép hibába futott.',msg+' @'+line+' · '+navigator.userAgent.replace(/^.*Chrome\\//,'Chrome '));};
 function webgl(){try{var c=document.createElement('canvas');return !!(c.getContext('webgl2')||c.getContext('webgl'));}catch(e){return false;}}
 function add3d(){if(!map||sat||!map.getSource('openmaptiles')||map.getLayer('b3d'))return;
  map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,
- paint:{'fill-extrusion-color':'#3A2A22','fill-extrusion-height':['coalesce',['get','render_height'],8],
+ paint:{'fill-extrusion-color':'${light ? '#D8D3CB' : '#3A2A22'}','fill-extrusion-height':['coalesce',['get','render_height'],8],
  'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':.85}});}
-document.getElementById('sat').onclick=function(){if(!map)return;sat=!sat;this.classList.toggle('on',sat);map.setStyle(sat?SAT:DARK,{diff:false});};
+document.getElementById('sat').onclick=function(){if(!map)return;sat=!sat;this.classList.toggle('on',sat);map.setStyle(sat?SAT:STREET,{diff:false});};
 document.getElementById('d3').onclick=function(){if(!map)return;d3=!d3;this.classList.toggle('on',d3);
  if(d3){add3d();map.easeTo({pitch:60,zoom:Math.max(map.getZoom(),16)});}else{if(map.getLayer('b3d'))map.removeLayer('b3d');map.easeTo({pitch:0});}};
+document.getElementById('mode').onclick=function(){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('mode');};
 document.getElementById('fit').onclick=function(){fit(true);};
 function fit(force){if(!map||!people.length)return;if(fitted&&!force)return;fitted=true;
  if(people.length===1){map.easeTo({center:[people[0].lng,people[0].lat],zoom:16});return;}
@@ -79,23 +81,23 @@ function draw(){if(!map)return;var seen={};
 window.setPeople=function(list){people=list;draw();};
 function start(){
  if(!window.maplibregl){say('A térkép nem töltődött be. Ellenőrizd az internetet.','maplibre-gl.js');return;}
- if(!webgl()){say('Ez a telefon nem tud 3D-s térképet rajzolni. Frissítsd az „Android System WebView” alkalmazást a Play Áruházban.','WebGL nem érhető el · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));return;}
- try{map=new maplibregl.Map({container:'map',style:DARK,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});}
- catch(e){say('A térkép nem indult el.',(e&&e.message)+' · '+navigator.userAgent.replace(/^.*Chrome\//,'Chrome '));return;}
- map.on('style.load',function(){hush();if(d3)add3d();});
+ if(!webgl()){say('Ez a telefon nem tud 3D-s térképet rajzolni. Frissítsd az „Android System WebView” alkalmazást a Play Áruházban.','WebGL nem érhető el · '+navigator.userAgent.replace(/^.*Chrome\\//,'Chrome '));return;}
+ try{map=new maplibregl.Map({container:'map',style:STREET,center:[19.04,47.5],zoom:11,attributionControl:{compact:true}});}
+ catch(e){say('A térkép nem indult el.',(e&&e.message)+' · '+navigator.userAgent.replace(/^.*Chrome\\//,'Chrome '));return;}
+ map.on('style.load',function(){ready=true;hush();if(d3)add3d();});
  map.on('error',function(e){var t=(e&&e.error&&e.error.message)||'';if(!map.isStyleLoaded()&&t.indexOf('/styles/')>=0)say('A térkép nem töltődött be. Ellenőrizd az internetet.',e&&e.error&&e.error.message);});
- setTimeout(function(){if(!map.isStyleLoaded())say('A térkép lassan töltődik. Ellenőrizd az internetet.','style timeout');},20000);
+ setTimeout(function(){if(!ready)say('A térkép lassan töltődik. Ellenőrizd az internetet.','style timeout');},20000);
  window.__map=map;draw();}
 // map library: unpkg first, the app's own copy on GitHub Pages if that fails
 if(window.maplibregl)start();else{var s=document.createElement('script');s.src='${FALLBACK}/maplibre-gl.js';s.onload=start;s.onerror=start;document.head.appendChild(s);}
 </script></body></html>`;
 }
 
-export default function FamilyMap({ people, accent, height }: Props) {
+export default function FamilyMap({ people, accent, light, onToggleLight, height }: Props) {
   const ref = useRef<WebViewHandle>(null);
   // Android may kill the WebView's renderer in the background; a new key reloads the map.
   const [reloads, setReloads] = useState(0);
-  const source = useMemo(() => ({ html: html(accent), baseUrl: 'https://localhost/' }), [accent]);
+  const source = useMemo(() => ({ html: html(accent, light), baseUrl: 'https://localhost/' }), [accent, light]);
   const payload = JSON.stringify(people);
 
   useEffect(() => {
@@ -103,7 +105,7 @@ export default function FamilyMap({ people, accent, height }: Props) {
   }, [payload]);
 
   return (
-    <View style={[styles.wrap, { height }]}>
+    <View style={[styles.wrap, { height, backgroundColor: light ? '#F2EFEA' : '#0B0B0C' }]}>
       <WebView
         key={reloads}
         ref={ref}
@@ -112,14 +114,15 @@ export default function FamilyMap({ people, accent, height }: Props) {
         javaScriptEnabled
         domStorageEnabled
         onRenderProcessGone={() => setReloads((n) => n + 1)}
+        onMessage={(e: { nativeEvent: { data: string } }) => { if (e.nativeEvent.data === 'mode') onToggleLight(); }}
         onLoadEnd={() => ref.current?.injectJavaScript(`window.setPeople && window.setPeople(${payload}); true;`)}
-        style={styles.web}
+        style={[styles.web, { backgroundColor: light ? '#F2EFEA' : '#0B0B0C' }]}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { width: '100%', overflow: 'hidden', backgroundColor: '#0B0B0C' },
-  web: { flex: 1, backgroundColor: '#0B0B0C' },
+  wrap: { width: '100%', overflow: 'hidden' },
+  web: { flex: 1 },
 });

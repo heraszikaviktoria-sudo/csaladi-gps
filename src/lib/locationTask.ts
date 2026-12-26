@@ -2,7 +2,7 @@ import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { checkFamilyEvents, checkIncomingMessages } from './messages';
-import { queueAndSend } from './outbox';
+import { forgetLastFix, queueAndSend } from './outbox';
 import { Fix, markSharingStopped } from './supabase';
 
 async function batteryPercent(): Promise<number | null> {
@@ -51,24 +51,12 @@ TaskManager.defineTask<TaskData>(LOCATION_TASK, async ({ data, error }) => {
 
 export type StartResult = 'ok' | 'no-foreground' | 'no-background';
 
-export async function startSharing(): Promise<StartResult> {
-  const fg = await Location.requestForegroundPermissionsAsync();
-  if (fg.status !== 'granted') return 'no-foreground';
-  const bg = await Location.requestBackgroundPermissionsAsync();
-  if (bg.status !== 'granted') return 'no-background';
-
-  // Send one position right away so the family sees it immediately.
-  try {
-    const now = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
-    await queueAndSend([toFix(now, await batteryPercent())]);
-  } catch {
-    // ignore, background updates will follow
-  }
-
+async function watch() {
   await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-    // GPS-level precision; a new point every ~15 m or 15 s while moving.
+    // GPS-level precision. The distance is small so that a rough first position is soon replaced
+    // by a sharper one nearby; steadyFix() drops the trembling of a phone that lies still.
     accuracy: Location.Accuracy.Highest,
-    distanceInterval: 15, // meters
+    distanceInterval: 5, // meters
     timeInterval: 15_000, // Android
     deferredUpdatesInterval: 15_000,
     pausesUpdatesAutomatically: false,
@@ -82,6 +70,24 @@ export async function startSharing(): Promise<StartResult> {
       notificationColor: '#2E7D5B',
     },
   });
+}
+
+export async function startSharing(): Promise<StartResult> {
+  const fg = await Location.requestForegroundPermissionsAsync();
+  if (fg.status !== 'granted') return 'no-foreground';
+  const bg = await Location.requestBackgroundPermissionsAsync();
+  if (bg.status !== 'granted') return 'no-background';
+
+  // Send one position right away so the family sees it immediately.
+  await forgetLastFix();
+  try {
+    const now = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+    await queueAndSend([toFix(now, await batteryPercent())]);
+  } catch {
+    // ignore, background updates will follow
+  }
+
+  await watch();
   return 'ok';
 }
 
@@ -93,6 +99,26 @@ export async function stopSharing() {
     await markSharingStopped();
   } catch {
     // ignore
+  }
+}
+
+/** Sharing that is already on takes over the settings of the current app version. */
+export async function resumeSharing(): Promise<boolean> {
+  if (!(await isSharing())) return false;
+  try {
+    await watch();
+  } catch {
+    // the running watch goes on
+  }
+  return true;
+}
+
+/** Android can give an app only an approximate position (a circle of 1-3 km). */
+export async function isPrecise(): Promise<boolean> {
+  try {
+    return (await Location.getForegroundPermissionsAsync()).android?.accuracy !== 'coarse';
+  } catch {
+    return true;
   }
 }
 

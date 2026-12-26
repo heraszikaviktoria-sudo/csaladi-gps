@@ -103,7 +103,22 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
     await page.click('#tabs button[data-tab="' + t + '"]');
     ok(await page.isVisible('#tab-' + t), 'tab ' + t + ' opens');
   }
-  await page.click('#locate'); ok(true, 'locate button');
+  // the place in the middle of the map's visible part, above the panel
+  const mid = () => page.evaluate(() => {
+    const m = document.getElementById('map'), h = parseFloat(document.getElementById('sheet').style.getPropertyValue('--sh'));
+    const c = window.__map.unproject([m.clientWidth / 2, m.clientHeight / 2 + (100 - h) / 2]);
+    return [c.lat, c.lng, window.__map.getZoom()];
+  });
+  const meAt = await page.evaluate(async () => { const l = (await window.CSALADI_GPS_DEMO_CLIENT.from('locations').select('*')).data.find((x) => x.user_id === 'me'); return [l.latitude, l.longitude]; });
+  await page.click('#locate'); await page.waitForTimeout(1200);
+  let c1 = await mid();
+  ok(Math.abs(c1[0] - meAt[0]) < 1e-4 && Math.abs(c1[1] - meAt[1]) < 1e-4 && c1[2] >= 16, 'locate button: goes to my own place');
+  await page.click('#locate'); await page.waitForTimeout(1500);
+  ok((await mid())[2] < c1[2], 'a second tap shows everybody');
+  await page.click('#rail button[data-id="kid"]'); await page.waitForTimeout(1200);
+  c1 = await mid();
+  await page.click('#locate'); await page.waitForTimeout(1200); await page.click('#locate'); await page.waitForTimeout(1500);
+  ok((await mid())[2] < c1[2], 'also after opening a family member');
   await page.click('#addPlaceFab'); await page.waitForTimeout(400);
   ok(await page.evaluate(() => document.activeElement.id === 'placeQuery'), '+ button opens the address box, ready to type');
   await page.click('#addPlace');
@@ -270,6 +285,102 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(j[0] === 'join_family' && asked.length === 1, 'no, someone else: joins as a separate member');
   j = await join('Nagyi');
   ok(j[0] === 'join_family' && asked.length === 0, 'a new name is not asked anything');
+
+  console.log('Profile picture and phone number');
+  await page.goto(base + '#demo'); await page.reload();
+  await page.waitForFunction(() => window.__map && window.__map.isStyleLoaded());
+  await page.click('#fname'); await page.waitForTimeout(400);
+  await page.fill('#myPhoneIn', '+36 30 111 2222');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(300);
+  ok((await page.inputValue('#myPhoneIn')) === '+36 30 111 2222', 'a refresh does not erase a number being typed');
+  await page.click('#phoneSave'); await page.waitForTimeout(300);
+  ok(/elmentve: \+36 30 111 2222/.test(await page.textContent('#toast')) && (await page.inputValue('#myPhoneIn')) === '+36 30 111 2222', 'the phone number is saved, confirmed and stays visible');
+  // left half red, right half blue, twice as wide as tall
+  const photo = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 1200; c.height = 600;
+    const x = c.getContext('2d'); x.fillStyle = '#f00'; x.fillRect(0, 0, 600, 600); x.fillStyle = '#00f'; x.fillRect(600, 0, 600, 600);
+    return c.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  const choose = async () => { await page.setInputFiles('#photoInput', { name: 'kep.png', mimeType: 'image/png', buffer: photo }); await page.waitForSelector('#cropper:not(.hidden)'); };
+  const box = () => page.evaluate(() => { const r = document.getElementById('cropBox').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; });
+  const pixels = () => page.evaluate(async () => {
+    const i = new Image(); i.src = window.CSALADI_GPS_DEMO_CLIENT && (await window.CSALADI_GPS_DEMO_CLIENT.from('members').select('*')).data[0].avatar_url; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    const at = (p) => { const d = x.getImageData(Math.round(i.width * p), i.height / 2, 1, 1).data; return d[0] > 128 ? 'red' : 'blue'; };
+    return i.width + ' ' + at(0.1) + ' ' + at(0.4) + ' ' + at(0.9);
+  });
+  await choose();
+  await page.click('#cropCancel');
+  ok(await page.isHidden('#cropper'), 'choosing a picture can be cancelled');
+  await choose();
+  await page.click('#cropSave'); await page.waitForSelector('#cropper', { state: 'hidden' });
+  ok((await pixels()) === '480 red red blue', 'without moving the middle of the picture is saved');
+  await choose();
+  let b = await box();
+  await page.mouse.move(b.x, b.y); await page.mouse.down(); await page.mouse.move(b.x + b.w, b.y, { steps: 5 }); await page.mouse.up();
+  await page.click('#cropSave'); await page.waitForSelector('#cropper', { state: 'hidden' });
+  ok((await pixels()) === '480 red red red', 'the picture can be moved');
+  await choose();
+  const zoomed = await page.evaluate(() => {
+    const el = document.getElementById('cropBox'), r = el.getBoundingClientRect(), y = r.top + r.height / 2;
+    el.setPointerCapture = () => {};
+    const send = (t, id, x) => el.dispatchEvent(new PointerEvent(t, { pointerId: id, clientX: r.left + x, clientY: y, bubbles: true }));
+    send('pointerdown', 1, r.width * 0.6); send('pointerdown', 2, r.width * 0.7);
+    send('pointermove', 2, r.width * 0.9); send('pointerup', 1, 0); send('pointerup', 2, 0);
+    return +document.getElementById('cropZoom').value;
+  });
+  ok(zoomed > 2.8 && zoomed < 3.2, 'two fingers zoom in');
+  await page.click('#cropSave'); await page.waitForSelector('#cropper', { state: 'hidden' });
+  ok((await pixels()) === '480 red blue blue', 'the zoomed part is saved');
+
+  console.log('Position filter');
+  const { steadyFix } = require('../web/steady.js');
+  const T = 1.8e12, at = (m, accuracy, sec, more) => ({ latitude: 47.5 + m / 111195, longitude: 19, accuracy, speed: 1, heading: 0, timestamp: T + sec * 1000, ...more });
+  const home = at(0, 8, 0);
+  ok(steadyFix(null, at(0, 900, 0)).accuracy === 900, 'the very first position is kept, however rough');
+  ok(steadyFix(home, at(60, 100, 20)) === null, 'a rough guess near the known place does not move the marker');
+  const kept = steadyFix(home, at(60, 100, 400));
+  ok(kept.latitude === 47.5 && kept.accuracy === 8 && kept.timestamp === T + 400000 && kept.speed === null, 'after 5 minutes only its time is renewed');
+  ok(steadyFix(home, at(700, 900, 400)) === null, 'a cell tower guess never renews the place');
+  ok(steadyFix(home, at(3000, 500, 30)) === null, 'a sudden far jump from a rough guess is dropped');
+  ok(steadyFix(home, at(3000, 500, 300)).accuracy === 500, 'a lasting far guess is accepted');
+  ok(steadyFix(home, at(600, 60, 60)).latitude > 47.505, 'a real move is accepted even with middling accuracy');
+  ok(steadyFix(home, at(6, 9, 20)) === null, 'trembling of a still phone is dropped');
+  ok(steadyFix(home, at(6, 9, 320)) !== null, 'a still phone reports every 5 minutes');
+  ok(steadyFix(home, at(15, 10, 15)) !== null, 'walking is followed');
+  ok(steadyFix(at(0, 90, 0), at(6, 9, 15)).accuracy === 9, 'a rough position is replaced by a sharper one nearby');
+  ok(steadyFix(home, at(500, 5, -60)) === null, 'a late, older position is dropped');
+
+  console.log('Own position on the page');
+  await page.addInitScript(() => {
+    window.CSALADI_GPS_TEST_GEO = true;
+    navigator.geolocation.watchPosition = (cb) => { window.__geo = cb; return 1; };
+    navigator.geolocation.getCurrentPosition = (yes, no) => (window.__here ? yes({ coords: window.__here, timestamp: Date.now() }) : no({ code: 1 }));
+  });
+  await page.goto(base + '#demo'); await page.reload();
+  await page.waitForFunction(() => window.__geo);
+  await page.evaluate(() => {
+    const c = window.CSALADI_GPS_DEMO_CLIENT, from = c.from;
+    c.from = (t) => { const o = from(t); if (t === 'locations') o.upsert = (row) => { window.__saved = [row.latitude, row.accuracy]; return o; }; return o; };
+  });
+  const geo = (latitude, accuracy) => page.evaluate(async ([latitude, accuracy]) => {
+    window.__saved = null;
+    await window.__geo({ coords: { latitude, longitude: 19.05, accuracy, speed: null, heading: null }, timestamp: Date.now() });
+    return window.__saved;
+  }, [latitude, accuracy]);
+  ok((await geo(48.1, 1500)) === null && /Pontos hely/.test(await page.textContent('#toast')), 'a circle of kilometres is not saved, and it tells how to switch on the exact position');
+  ok(String(await geo(48.2, 12)) === '48.2,12', 'a sharp position is saved');
+  await page.waitForTimeout(5100);
+  ok((await geo(48.2005, 120)) === null, 'a rough one nearby does not move it');
+  ok(String(await geo(48.201, 9)) === '48.201,9', 'a sharp move is followed');
+  await page.evaluate(() => window.__map.jumpTo({ center: [19, 47], zoom: 10 }));
+  await page.evaluate(() => { window.__here = { latitude: 48.2011, longitude: 19.05, accuracy: 6 }; });
+  await page.click('#locate'); await page.waitForTimeout(1500);
+  c1 = await mid();
+  ok(Math.abs(c1[0] - 48.2011) < 1e-4 && /Itt vagy/.test(await page.textContent('#toast')), 'locate button: goes to the freshly measured place');
+  await page.evaluate(() => { window.__here = null; window.__map.jumpTo({ center: [19, 47], zoom: 10 }); });
+  await page.click('#locate'); await page.waitForTimeout(300);
+  ok(/Nincs engedély/.test(await page.textContent('#toast')), 'without permission it says what to switch on');
 
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

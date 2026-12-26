@@ -422,6 +422,13 @@ do $$ begin
     drop policy if exists "avatar update" on storage.objects;
     create policy "avatar update" on storage.objects for update to authenticated
       using (bucket_id = 'avatars' and name = auth.uid()::text || '.jpg');
+    drop policy if exists "avatar delete" on storage.objects;
+    create policy "avatar delete" on storage.objects for delete to authenticated
+      using (bucket_id = 'avatars' and name = auth.uid()::text || '.jpg');
+    -- A felülíró feltöltéshez olvasási jog is kell, enélkül minden feltöltés hibát ad
+    drop policy if exists "avatar read own" on storage.objects;
+    create policy "avatar read own" on storage.objects for select to authenticated
+      using (bucket_id = 'avatars' and name = auth.uid()::text || '.jpg');
   end if;
 end $$;
 

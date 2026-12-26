@@ -90,6 +90,7 @@
       if (fn === 'set_my_profile' && args.new_avatar_url) members[0].avatar_url = args.new_avatar_url;
       if (fn === 'set_member_notify') members.find((m) => m.user_id === args.target).notify_places = args.enabled;
       if (fn === 'set_location_visibility') members[0].location_visible_to = args.visible_to;
+      if (fn === 'set_my_phone') members[0].phone = args.new_phone || null;
       if (fn === 'set_my_name') members[0].name = args.new_name;
       if (fn === 'set_family_name') famName = args.new_name;
       if (fn === 'remove_member') { members.splice(members.findIndex((m) => m.user_id === args.target), 1); delete locs[args.target]; }

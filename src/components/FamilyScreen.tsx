@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { askIgnoreBatteryOptimization, openXiaomiAutostart } from '../lib/battery';
-import { isSharing, startSharing, stopSharing } from '../lib/locationTask';
+import { isPrecise, resumeSharing, startSharing, stopSharing } from '../lib/locationTask';
 import { checkFamilyEvents, checkIncomingMessages, FamilyMessage, setupNotifications } from '../lib/messages';
 import { pickAndUploadAvatar } from '../lib/profile';
 import FamilyMap from './FamilyMap';
@@ -29,6 +29,19 @@ import { colors, memberColors, mode, onThemeChange, palette, saveMode, saveTheme
 type Props = { me: Member; onLeft: () => void };
 
 const QUICK_STATUSES = ['Úton vagyok haza', 'Minden rendben', 'Késni fogok', 'Hívj fel'];
+
+async function warnIfApproximate(): Promise<boolean> {
+  if (await isPrecise()) return false;
+  Alert.alert(
+    'Pontatlan a helyzet',
+    'A telefon csak körülbelüli helyzetet ad az appnak. Nyisd meg a Beállításokat, majd: Engedélyek → Hely → Pontos hely használata: kapcsold be.',
+    [
+      { text: 'Később', style: 'cancel' },
+      { text: 'Beállítások', onPress: () => Linking.openSettings() },
+    ],
+  );
+  return true;
+}
 
 export default function FamilyScreen({ me, onLeft }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -106,7 +119,10 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     load();
     loadPlaces();
     flushOutbox().catch(() => {});
-    isSharing().then(setSharing);
+    resumeSharing().then((on) => {
+      setSharing(on);
+      if (on) warnIfApproximate();
+    });
     setupNotifications().catch(() => {});
     const channel = supabase
       .channel(`family-${me.family_id}`)
@@ -169,6 +185,7 @@ export default function FamilyScreen({ me, onLeft }: Props) {
     const result = await startSharing();
     if (result === 'ok') {
       setSharing(true);
+      if (await warnIfApproximate()) return;
       if (Platform.OS === 'android') {
         Alert.alert(
           'Akkumulátor-beállítás',
@@ -255,7 +272,9 @@ export default function FamilyScreen({ me, onLeft }: Props) {
   }
 
   async function savePhone() {
-    await supabase.rpc('set_my_phone', { new_phone: phone });
+    const v = phone.trim();
+    const { error } = await supabase.rpc('set_my_phone', { new_phone: v });
+    Alert.alert(error ? 'Hiba' : 'Elmentve', error ? 'Nem sikerült menteni.' : v ? `A telefonszámod: ${v}` : 'A telefonszám törölve.');
     load();
   }
 
@@ -521,7 +540,8 @@ export default function FamilyScreen({ me, onLeft }: Props) {
 
           <Text style={styles.section}>Telefonszámom</Text>
           <View style={styles.phoneRow}>
-            <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} onEndEditing={savePhone} />
+            <TextInput value={phone} onChangeText={setPhone} placeholder="+36 30 123 4567" keyboardType="phone-pad" style={styles.input} />
+            <Pressable onPress={savePhone} style={styles.call}><Text style={styles.smallBtnText}>Mentés</Text></Pressable>
           </View>
 
           <PlacesSection canEdit={myself.role === 'parent'} places={places} setPlaces={setPlaces} load={loadPlaces} />

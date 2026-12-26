@@ -248,22 +248,36 @@
   }
   document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $('layersBtn').onclick = () => { $('layers').classList.toggle('hidden'); renderLayersMenu(); };
+  // Centers a place in the part of the map above the panel. The map keeps a "padding" for good and adds it to
+  // the next fitBounds, which then has no room left and does nothing, so the shift is given as an offset.
+  const shiftUp = () => [0, (100 - sheetHeight()) / 2];
+  const goTo = (l, zoom) => map.easeTo({ center: [l.longitude, l.latitude], zoom, offset: shiftUp() });
+  // First tap: my own place. When the map already shows it: everybody.
   $('locate').onclick = () => {
-    // a tap also (re)starts my own position: iPhone asks for permission more reliably after a tap
-    if (!window.CSALADI_GPS_DEMO && me && shareMeOn() && navigator.geolocation) {
-      const mine = locations[me.user_id];
-      if (!mine || !mine.sharing || minsSince(mine.updated_at) > 2) {
-        if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
-        geoWatch = null;
-        toast('Helyzeted keresése…', 3000);
-        startShareMe();
-        navigator.geolocation.getCurrentPosition((pos) => {
-          map.easeTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 16 });
-        }, () => {}, { enableHighAccuracy: true, timeout: 20000 });
-        return;
-      }
+    const mine = () => (me && locations[me.user_id] && locations[me.user_id].sharing ? locations[me.user_id] : null);
+    const known = mine(), near = () => Math.max(16, map.getZoom());
+    setExpanded(false);
+    const box = $('map'), at = known && map.project([known.longitude, known.latitude]);
+    const shown = known && !map.isMoving() && map.getZoom() >= 15 && Math.hypot(at.x - box.clientWidth / 2, at.y - box.clientHeight / 2 - shiftUp()[1]) < 40;
+    if (shown && members.some((m) => m.user_id !== me.user_id && locations[m.user_id] && locations[m.user_id].sharing)) {
+      toast('Mindenki a térképen', 2000);
+      return fitAll(true);
     }
-    fitAll(true);
+    if (known) goTo(known, near());
+    if (!canLocate()) return known ? toast('Itt vagy.', 2000) : fitAll(true);
+    toast('Helyzeted keresése…', 20000);
+    // a tap also (re)starts my own position: iPhone asks for permission more reliably after a tap
+    if (shareMeOn() && (!known || minsSince(known.updated_at) > 2)) {
+      if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+      geoWatch = null;
+      startShareMe();
+    }
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const k = mine(), p = pos.coords;
+      // a rough measurement does not lead away from the place that is already known better
+      goTo(k && k.accuracy != null && k.accuracy < p.accuracy && minsSince(k.updated_at) < 10 ? k : p, near());
+      toast(p.accuracy > 100 && !(k && k.accuracy <= 100) ? 'Itt vagy, de csak ' + Math.round(p.accuracy) + ' méteres pontossággal.' : 'Itt vagy.', 2500);
+    }, geoError, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
   };
   $('addPlaceFab').onclick = () => { setTab('places'); setExpanded(true); $('tab-places').scrollTop = 0; if (me && me.role === 'parent') $('placeQuery').focus(); };
 
@@ -272,7 +286,7 @@
     if (!pts.length || (!force && fitted)) return;
     fitted = true;
     const pad = { top: 120, bottom: sheetHeight() + 40, left: 60, right: 80 };
-    if (pts.length === 1) map.easeTo({ center: pts[0], zoom: 16, padding: pad });
+    if (pts.length === 1) map.easeTo({ center: pts[0], zoom: 16, offset: shiftUp() });
     else {
       const b = new maplibregl.LngLatBounds(pts[0], pts[0]);
       pts.forEach((p) => b.extend(p));
@@ -372,7 +386,7 @@
   function focusMember(uid) {
     const l = locations[uid];
     if (!l || !l.sharing) return;
-    map.easeTo({ center: [l.longitude, l.latitude], zoom: Math.max(map.getZoom(), 16.5), padding: { top: 100, bottom: sheetHeight(), left: 0, right: 0 } });
+    goTo(l, Math.max(map.getZoom(), 16.5));
   }
 
   // ---------- sheet ----------
@@ -483,7 +497,7 @@
         if (!p.new || !p.new.user_id) return;
         locations[p.new.user_id] = p.new;
         drawMarkers(); drawAccuracy(); renderRail(); renderMembers();
-        if (detailId === p.new.user_id && !$('tab-detail').contains(document.activeElement)) renderDetail();
+        if (detailId === p.new.user_id) refreshDetail();
         if (tab === 'route' && $('routeWho').value === p.new.user_id && $('routeDay').value === '0') loadRoute();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members' }, load)
@@ -520,7 +534,7 @@
   function renderAll() {
     drawMarkers(); drawAccuracy(); drawPlaces(); fitAll(false);
     renderRail(); renderMembers(); renderPlaces(); renderRouteWho();
-    if (detailId) renderDetail();
+    if (detailId) refreshDetail();
   }
   function renderRail() {
     $('rail').innerHTML = members.map((m) => '<button data-id="' + m.user_id + '" aria-label="' + esc(m.name) + '" style="background:' + colorOf(m.user_id) + '">' + avatarHtml(m) + '</button>').join('');
@@ -561,7 +575,7 @@
     return parents.length ? parents : ids;
   }
   // The parent's own position. iPhone lets a web app read the location only while it is open.
-  let geoWatch = null, lastSent = 0;
+  let geoWatch = null, lastSent = 0, roughTold = false;
   function shareMeOn() { try { return localStorage.getItem('shareMe') !== '0'; } catch (e) { return true; } }
   function geoError(err) {
     if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
@@ -569,18 +583,26 @@
     if (err.code === 1) toast('Nincs engedély a helyzetedhez. Beállítások → Adatvédelem és biztonság → Helymeghatározás → Safari webhelyek → Az app használata közben. Utána nyisd meg újra az appot.', 12000);
     else toast('Nem sikerült meghatározni a helyzeted. Menj ablak közelébe vagy szabad ég alá, és koppints a célkereszt gombra.', 8000);
   }
+  const canLocate = () => !!navigator.geolocation && (!window.CSALADI_GPS_DEMO || !!window.CSALADI_GPS_TEST_GEO);
   function startShareMe() {
-    if (window.CSALADI_GPS_DEMO || !navigator.geolocation || geoWatch != null) return;
+    if (!canLocate() || geoWatch != null) return;
     geoWatch = navigator.geolocation.watchPosition(async (pos) => {
       const c = pos.coords, nowT = Date.now();
       const prev = locations[me.user_id];
-      const moved = !prev || Math.hypot((c.latitude - prev.latitude) * 111000, (c.longitude - prev.longitude) * 75000) > 15;
-      if (nowT - lastSent < 15000 && !moved) return;
-      if (nowT - lastSent < 5000) return;
+      // iPhone answers with a circle of several kilometres when the exact position is switched off for Safari
+      if (c.accuracy >= 1000 && !roughTold) {
+        roughTold = true;
+        toast('Az iPhone csak körülbelüli helyzetet ad. Beállítások → Adatvédelem és biztonság → Helymeghatározás → Safari webhelyek → Pontos hely: kapcsold be.', 12000);
+      }
+      const fix = steadyFix(prev && prev.sharing ? { ...prev, timestamp: new Date(prev.updated_at).getTime() } : null,
+        { latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy, speed: c.speed, heading: c.heading, timestamp: pos.timestamp });
+      if (!fix) return;
+      const sharper = prev && prev.accuracy - fix.accuracy > 20; // the first rough answer is replaced at once
+      if (nowT - lastSent < 5000 && !sharper) return;
       lastSent = nowT;
-      const row = { user_id: me.user_id, latitude: c.latitude, longitude: c.longitude, accuracy: c.accuracy,
-        speed: c.speed != null && c.speed >= 0 ? c.speed : null, heading: c.heading != null && c.heading >= 0 ? c.heading : null,
-        sharing: true, updated_at: new Date(pos.timestamp).toISOString() };
+      const row = { user_id: me.user_id, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy,
+        speed: fix.speed != null && fix.speed >= 0 ? fix.speed : null, heading: fix.heading != null && fix.heading >= 0 ? fix.heading : null,
+        sharing: true, updated_at: new Date(fix.timestamp).toISOString() };
       locations[me.user_id] = { ...(prev || {}), ...row };
       drawMarkers(); drawAccuracy(); renderRail(); renderMembers();
       await sb.from('locations').upsert(row);
@@ -591,6 +613,12 @@
     if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
     geoWatch = null;
     if (!window.CSALADI_GPS_DEMO) await sb.from('locations').update({ sharing: false, updated_at: new Date().toISOString() }).eq('user_id', me.user_id);
+  }
+  // Redrawing would erase what is being typed, so it waits until the field is left.
+  function refreshDetail() {
+    const a = document.activeElement;
+    if (a && $('tab-detail').contains(a) && /^(INPUT|SELECT)$/.test(a.tagName) && a.type !== 'checkbox') return;
+    renderDetail();
   }
   function renderDetail() {
     const m = memberById(detailId);
@@ -648,9 +676,10 @@
         '</div>' +
         '<div class="card"><b>Profilom</b>' +
           '<div class="row" style="margin-top:8px"><input id="myNameIn" maxlength="40" value="' + esc(m.name) + '" aria-label="Nevem"><button class="chip" id="myNameSave">Mentés</button></div>' +
+          '<div style="margin-top:10px;font-weight:700">Telefonszámom</div><div class="row" style="margin-top:6px"><input id="myPhoneIn" type="tel" maxlength="30" placeholder="+36 30 123 4567" value="' + esc(m.phone || '') + '" aria-label="Telefonszámom"><button class="chip" id="phoneSave">Mentés</button></div>' +
           (parent && family ? '<div style="margin-top:10px;font-weight:700">Család neve</div><div class="row" style="margin-top:6px"><input id="famNameIn" maxlength="60" value="' + esc(family.name) + '" aria-label="Család neve"><button class="chip" id="famNameSave">Mentés</button></div>' : '') +
         '</div>' +
-        '<div class="actions"><button id="photoBtn">Profilkép</button><button id="phoneBtn">Telefonszám</button></div>' +
+        '<div class="actions"><button id="photoBtn">Profilkép</button></div>' +
         '<div class="card"><b>Kapcsolat a családban</b><div class="row" style="margin-top:8px"><select id="relSel">' +
         RELATIONS.map((r) => '<option' + (r === m.relation ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></div></div>';
       if (family) h += '<div class="actions"><button id="detInvite">Új családtag meghívása</button></div>';
@@ -729,14 +758,16 @@
     };
     if ($('relSel')) $('relSel').onchange = async () => { await sb.rpc('set_relation', { target: m.user_id, rel: $('relSel').value }); load(); };
     if ($('photoBtn')) $('photoBtn').onclick = () => $('photoInput').click();
-    if ($('phoneBtn')) $('phoneBtn').onclick = async () => {
-      const v = prompt('Telefonszámod (a család hívhat róla):', me.phone || '');
-      if (v == null) return;
-      await sb.rpc('set_my_phone', { new_phone: v });
+    if ($('phoneSave')) $('phoneSave').onclick = async () => {
+      const v = $('myPhoneIn').value.trim();
+      $('myPhoneIn').blur();
+      const { error } = await sb.rpc('set_my_phone', { new_phone: v });
+      toast(error ? 'Nem sikerült menteni.' : v ? 'Telefonszám elmentve: ' + v : 'Telefonszám törölve');
       load();
     };
     if ($('myNameSave')) $('myNameSave').onclick = async () => {
       const v = $('myNameIn').value.trim();
+      $('myNameIn').blur();
       if (!v) return toast('Írd be a neved.');
       const { error } = await sb.rpc('set_my_name', { new_name: v });
       toast(error ? 'Nem sikerült menteni.' : 'Elmentve: ' + v);
@@ -744,6 +775,7 @@
     };
     if ($('famNameSave')) $('famNameSave').onclick = async () => {
       const v = $('famNameIn').value.trim();
+      $('famNameIn').blur();
       if (!v) return toast('Írd be a család nevét.');
       const { error } = await sb.rpc('set_family_name', { new_name: v });
       toast(error ? 'Nem sikerült menteni.' : 'A család új neve: ' + v);
@@ -758,12 +790,73 @@
     return String(d.getHours()).padStart(2, '0') + ':' + String(Math.floor(d.getMinutes() / 5) * 5).padStart(2, '0');
   }
 
-  $('photoInput').onchange = async () => {
+  // The chosen picture opens in a round window; it can be moved and zoomed before it is saved.
+  const crop = { x: 0, y: 0, z: 1, fit: 1, box: 1, touches: new Map(), url: null };
+  $('photoInput').onchange = () => {
     const file = $('photoInput').files[0];
     $('photoInput').value = '';
     if (!file) return;
+    const img = $('cropImg');
+    img.onload = () => {
+      $('cropper').classList.remove('hidden');
+      crop.box = $('cropBox').clientWidth;
+      crop.fit = crop.box / Math.min(img.naturalWidth, img.naturalHeight);
+      crop.z = 1;
+      crop.x = (crop.box - img.naturalWidth * crop.fit) / 2;
+      crop.y = (crop.box - img.naturalHeight * crop.fit) / 2;
+      crop.touches.clear();
+      placeCrop();
+    };
+    img.onerror = () => { closeCrop(); toast('Ezt a képet nem sikerült megnyitni. Válassz másikat.'); };
+    crop.url = URL.createObjectURL(file);
+    img.src = crop.url;
+  };
+  function placeCrop() {
+    const img = $('cropImg'), s = crop.fit * crop.z;
+    // the picture always fills the window
+    crop.x = Math.min(0, Math.max(crop.box - img.naturalWidth * s, crop.x));
+    crop.y = Math.min(0, Math.max(crop.box - img.naturalHeight * s, crop.y));
+    img.style.transform = 'translate(' + crop.x + 'px,' + crop.y + 'px) scale(' + s + ')';
+    $('cropZoom').value = crop.z;
+  }
+  function zoomCrop(z, cx, cy) {
+    z = Math.min(6, Math.max(1, z));
+    crop.x = cx - (cx - crop.x) * z / crop.z;
+    crop.y = cy - (cy - crop.y) * z / crop.z;
+    crop.z = z;
+    placeCrop();
+  }
+  function closeCrop() {
+    $('cropper').classList.add('hidden');
+    if (crop.url) URL.revokeObjectURL(crop.url);
+    crop.url = null;
+  }
+  const cropMid = () => {
+    const p = [...crop.touches.values()], r = $('cropBox').getBoundingClientRect();
+    const a = p[0], b = p[1] || p[0];
+    return { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top, d: Math.hypot(a.x - b.x, a.y - b.y) };
+  };
+  $('cropBox').onpointerdown = (e) => { $('cropBox').setPointerCapture(e.pointerId); crop.touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+  $('cropBox').onpointermove = (e) => {
+    if (!crop.touches.has(e.pointerId)) return;
+    const was = cropMid();
+    crop.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const now = cropMid();
+    crop.x += now.x - was.x; crop.y += now.y - was.y;
+    zoomCrop(was.d && now.d ? crop.z * now.d / was.d : crop.z, now.x, now.y);
+  };
+  $('cropBox').onpointerup = $('cropBox').onpointercancel = (e) => crop.touches.delete(e.pointerId);
+  $('cropZoom').oninput = () => zoomCrop(+$('cropZoom').value, crop.box / 2, crop.box / 2);
+  $('cropCancel').onclick = closeCrop;
+  $('cropSave').onclick = async () => {
+    const btn = $('cropSave');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'Mentés…';
     try {
-      const blob = await resizeImage(file, 320);
+      const size = 480, s = crop.fit * crop.z, c = document.createElement('canvas');
+      c.width = c.height = size;
+      c.getContext('2d').drawImage($('cropImg'), -crop.x / s, -crop.y / s, crop.box / s, crop.box / s, 0, 0, size, size);
+      const blob = await new Promise((yes, no) => c.toBlob((b) => (b ? yes(b) : no(new Error('kép'))), 'image/jpeg', 0.85));
       let url;
       if (DEMO) url = URL.createObjectURL(blob);
       else {
@@ -772,27 +865,16 @@
         if (error) throw error;
         url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
       }
-      await sb.rpc('set_my_profile', { new_avatar_url: url });
-      toast('Profilkép frissítve');
+      const { error } = await sb.rpc('set_my_profile', { new_avatar_url: url });
+      if (error) throw error;
+      closeCrop();
+      toast('Profilkép elmentve');
       load();
     } catch (e) {
-      alert('Nem sikerült feltölteni a képet.');
+      toast('Nem sikerült feltölteni a képet. Hiba: ' + ((e && e.message) || 'ismeretlen'), 10000);
     }
+    btn.disabled = false; btn.textContent = 'Mentés';
   };
-  function resizeImage(file, size) {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = c.height = size;
-        const s = Math.min(img.width, img.height);
-        c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-        c.toBlob((b) => (b ? resolve(b) : reject()), 'image/jpeg', 0.85);
-      };
-      img.onerror = reject;
-      img.src = URL.createObjectURL(file);
-    });
-  }
 
   // ---------- route / timeline ----------
   let routeGeo = null;
@@ -934,7 +1016,7 @@
     const row = e.target.closest('.place');
     if (row && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
       const p = places.find((x) => x.id === row.dataset.id);
-      if (p) map.easeTo({ center: [p.longitude, p.latitude], zoom: 16 });
+      if (p) goTo(p, 16);
     }
   };
   // address search: OpenStreetMap's free geocoder (Nominatim), Photon as a fallback
@@ -1007,7 +1089,7 @@
     if (error) { newPlace = at; return toast('Nem sikerült menteni. Próbáld újra.'); }
     closeNewPlace();
     setExpanded(false);
-    map.easeTo({ center: [at.lng, at.lat], zoom: 16, padding: { top: 100, bottom: sheetHeight(), left: 0, right: 0 } });
+    goTo({ longitude: at.lng, latitude: at.lat }, 16);
     toast(name + ' elmentve. Lent külön kapcsolhatod az érkezés és az indulás értesítőt.', 6000);
     load();
   }
@@ -1057,7 +1139,7 @@
     leftFamily();
   };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && me) load(); });
-  setInterval(() => { if (me && !document.hidden) { renderMembers(); drawMarkers(); if (detailId) renderDetail(); } }, 30000);
+  setInterval(() => { if (me && !document.hidden) { renderMembers(); drawMarkers(); if (detailId) refreshDetail(); } }, 30000);
 
   start();
 })();

@@ -185,6 +185,8 @@
       layers: [{ id: 'sat', type: 'raster', source: 'sat' }],
     },
   };
+  // the chosen map (light, dark, satellite) stays after closing the app
+  try { const v = localStorage.getItem('mapView'); if (v && Object.keys(STYLES).includes(v)) view = v; } catch (e) {}
   function initMap() {
     map = new maplibregl.Map({ container: 'map', style: STYLES[view], center: [19.0402, 47.4979], zoom: 7, maxPitch: 70, attributionControl: { compact: true } });
     map.on('style.load', addOverlays);
@@ -234,6 +236,7 @@
       else { if (map.getLayer('bld3d')) map.removeLayer('bld3d'); map.easeTo({ pitch: 0, bearing: 0, duration: 800 }); }
     } else if (v !== view) {
       view = v;
+      try { localStorage.setItem('mapView', v); } catch (e) {}
       // full reload: diffing between the light and dark styles can leave the old one on screen
       map.setStyle(STYLES[v], { diff: false });
       $('layers').classList.add('hidden');

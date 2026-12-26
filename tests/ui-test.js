@@ -220,6 +220,15 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
   ok(await page.isVisible('#onboardNote') && !(await page.isVisible('#main')), 'a removed member sees why the family is gone');
   ok((await page.$$('.pinwrap')).length === 0, 'and no longer sees anyone on the map');
 
+  console.log('The chosen map after reopening the app');
+  for (const [v, want] of [['light', 'liberty'], ['dark', 'dark']]) {
+    await page.reload(); await page.waitForTimeout(500);
+    await page.click('#layersBtn'); await page.click('#layers button[data-view="' + v + '"]'); await waitStyle(want);
+    await page.reload();
+    await page.waitForFunction(() => window.__map && window.__map.isStyleLoaded()); await waitStyle(want);
+    ok((await styleName()) === want, v + ' map is still there');
+  }
+
   console.log('Joining again with a name that is already in the family');
   const join = async (name) => {
     await page.reload(); await page.waitForTimeout(500);
